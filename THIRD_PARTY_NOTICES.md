@@ -6,9 +6,9 @@ It uses the following libraries, which have their own (GPL-compatible) licences.
 | Library | Used for | How it is included | Licence |
 |---------|----------|--------------------|---------|
 | ENet 1.3.18 | networking | source code in `third_party/enet`, built into the game | MIT |
-| SDL2 | window, input, sound | Linux: system library. Windows package: `SDL2.dll` | zlib |
-| SDL2_image | loading PNG replacement art | Linux: system library. Windows package: `SDL2_image.dll` | zlib |
-| stb_image, QOI, NanoSVG | image decoders inside `SDL2_image.dll` | Windows package only | MIT / MIT / zlib |
+| SDL3 | window, input, sound | Linux: system library. Windows package: `SDL3.dll` | zlib |
+| SDL3_image | loading PNG replacement art | Linux: system library. Windows package: `SDL3_image.dll` | zlib |
+| stb_image, QOI, NanoSVG | image decoders inside `SDL3_image.dll` | Windows package only | MIT / MIT / zlib |
 | mingw-w64 winpthreads | threads | Windows: linked into `dum.exe` and `dum_tool.exe` | MIT (expat) |
 | GCC runtime (libgcc, libstdc++) | C++ runtime | Windows: linked into the programs | GPL with the GCC Runtime Library Exception (no notice required) |
 
@@ -30,12 +30,12 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## SDL2
+## SDL3
 
 https://www.libsdl.org/
 
 ```
-Copyright (C) 1997-2024 Sam Lantinga <slouken@libsdl.org>
+Copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>
   
 This software is provided 'as-is', without any express or implied
 warranty.  In no event will the authors be held liable for any damages
@@ -54,12 +54,12 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-## SDL2_image
+## SDL3_image
 
 https://github.com/libsdl-org/SDL_image
 
 ```
-Copyright (C) 1997-2024 Sam Lantinga <slouken@libsdl.org>
+Copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>
 
 This software is provided 'as-is', without any express or implied
 warranty.  In no event will the authors be held liable for any damages
@@ -78,7 +78,7 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-### Image decoders built into SDL2_image.dll
+### Image decoders built into SDL3_image.dll
 
 **stb_image** (https://github.com/nothings/stb), dual licensed public domain / MIT. Under MIT:
 

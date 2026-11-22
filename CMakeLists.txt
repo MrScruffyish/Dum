@@ -18,18 +18,18 @@ else()
     HAS_GETHOSTBYNAME_R=1 HAS_GETHOSTBYADDR_R=1 HAS_INET_PTON=1 HAS_INET_NTOP=1 HAS_MSGHDR_FLAGS=1 HAS_SOCKLEN_T=1)
 endif()
 
-# --- SDL2 ---------------------------------------------------------------------
+# --- SDL3 ---------------------------------------------------------------------
 # Windows/macOS/vcpkg: SDL's own CMake config files. Linux: pkg-config.
 if(NOT WIN32)
   find_package(PkgConfig QUIET)
 endif()
 if(PKG_CONFIG_FOUND)
-  pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2 SDL2_image)
-  set(SDL_LIBS PkgConfig::SDL2)
+  pkg_check_modules(SDL3_PC REQUIRED IMPORTED_TARGET sdl3 sdl3-image)
+  set(SDL_LIBS PkgConfig::SDL3_PC)
 else()
-  find_package(SDL2 REQUIRED CONFIG)
-  find_package(SDL2_image REQUIRED CONFIG)
-  set(SDL_LIBS SDL2::SDL2main SDL2::SDL2 SDL2_image::SDL2_image)
+  find_package(SDL3 REQUIRED CONFIG COMPONENTS SDL3)
+  find_package(SDL3_image REQUIRED CONFIG)
+  set(SDL_LIBS SDL3::SDL3 SDL3_image::SDL3_image)
 endif()
 
 # --- Dum ----------------------------------------------------------------------

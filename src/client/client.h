@@ -1,7 +1,7 @@
 // Dum - game client: talks to the server, predicts own movement, draws the world and UI.
 #pragma once
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 #include <deque>
 #include <memory>
@@ -36,7 +36,7 @@ enum class Ui { None, Inventory, Character, Quests, Map, Help, Chat, Menu, Shop,
 class Client {
 public:
     Client(std::shared_ptr<ClientNet> net, const std::string& name, int cls, Assets* assets, Sound* sound, bool autoPickup,
-           const KeyBinds* keys);
+           const KeyBinds* keys, SDL_Window* window);
     void event(const SDL_Event& e);
     void update(float dt);
     void draw(Renderer& r);
@@ -110,6 +110,7 @@ private:
     void autoFightStep();
     uint32_t nearestAwakeVisible(float maxDist) const;
     const KeyBinds* keys_;
+    SDL_Window* window_ = nullptr;   // SDL3 text input is per window
     std::shared_ptr<ClientNet> net_;
     Assets* assets_;
     Sound* sound_;

@@ -20,7 +20,7 @@ look roughly toward a monster and your character's stats and the dice decide wha
 ## Building (Linux)
 
 ```sh
-sudo apt install build-essential cmake pkg-config libsdl2-dev libsdl2-image-dev
+sudo apt install build-essential cmake pkg-config libsdl3-dev libsdl3-image-dev
 cmake -S . -B build
 cmake --build build -j
 ./build/dum
@@ -41,12 +41,12 @@ sudo apt install mingw-w64 cmake curl zip
 ./tools/build-windows.sh
 ```
 
-This downloads the official SDL2/SDL2_image MinGW packages into `build-win/deps` and produces
+This downloads the official SDL3/SDL3_image MinGW packages into `build-win/deps` and produces
 `build-win/Dum-windows/` (`dum.exe`, the two SDL DLLs and `data/`) plus `Dum-windows.zip`,
 ready to copy to a Windows PC. Building natively on Windows with MSYS2 or Visual Studio
-(SDL2 + SDL2_image via vcpkg) uses the same CMake file.
+(SDL3 + SDL3_image via vcpkg) uses the same CMake file.
 
-macOS (Homebrew `sdl2 sdl2_image pkg-config`) should build the same way as Linux, but it
+macOS (Homebrew `sdl3 sdl3_image pkg-config`) should build the same way as Linux, but it
 hasn't been tested.
 
 ## Playing
@@ -352,5 +352,5 @@ third_party/ ENet (MIT)
 
 Dum is free software under the **GNU General Public License v3.0** (see `LICENSE`): you may
 use, change and share it, and versions you distribute must stay open source under the same
-licence. The libraries it uses (ENet, SDL2, SDL2_image and, in the Windows build, the MinGW
+licence. The libraries it uses (ENet, SDL3, SDL3_image and, in the Windows build, the MinGW
 runtime) have their own licences, listed in `THIRD_PARTY_NOTICES.md`.

@@ -1,7 +1,7 @@
 // Dum - tiny procedural sound effects (synthesized at startup, mixed with SDL audio).
 #pragma once
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 #include <string>
 #include <vector>
@@ -25,11 +25,13 @@ public:
 
 private:
     struct Voice { int id; size_t pos; float l, r; };
-    SDL_AudioDeviceID dev_ = 0;
+    SDL_AudioStream* stream_ = nullptr;
     int rate_ = 44100;
     std::vector<float> samples_[SND_COUNT];
+    std::vector<float> mixBuf_;   // scratch for the audio callback (grown only when needed)
     std::vector<Voice> voices_;
     float master_ = 0.7f;
-    static void callback(void* ud, Uint8* stream, int len);
+    static void streamCallback(void* ud, SDL_AudioStream* stream, int additional_amount, int total_amount);
+    void mix(float* out, int frames);
     void synth();
 };

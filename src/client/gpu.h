@@ -5,11 +5,11 @@
 // mode it leaves the 3D pictures to this class, which draws walls, floors, ceilings and
 // sprites at the full window resolution and puts the 2D layers on top.
 //
-// Only SDL2 and the system's OpenGL 3.3 driver are needed: every GL function is looked up
+// Only SDL3 and the system's OpenGL 3.3 driver are needed: every GL function is looked up
 // at run time with SDL_GL_GetProcAddress, so nothing extra is linked.
 #pragma once
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 #include <map>
 #include <memory>

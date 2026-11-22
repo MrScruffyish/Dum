@@ -59,9 +59,10 @@ text, panels, the weapon in your hand.
 
 `main.cpp` (`App::setupVideo`) creates the window with or without `SDL_WINDOW_OPENGL`.
 Switching renderer recreates the window. If OpenGL fails, it falls back to the CPU with a
-message. In GPU mode, SDL's logical-size letterboxing isn't available, so `App::mapMouse`
-converts mouse coordinates itself. Screenshots in GPU mode read the back buffer
-(`readPixels`) at the window's size.
+message. SDL3 no longer scales mouse events, so `App::mapMouse` converts absolute mouse
+coordinates from window pixels for the CPU renderer (logical presentation/letterboxing) or
+from the GPU renderer's own letterboxed view. Relative motion (`xrel`/`yrel`) is left alone.
+Screenshots in GPU mode read the back buffer (`readPixels`) at the window's size.
 
 To add something to the 3D view, add it to both renderers: `Renderer::drawWorld` /
 `drawSprites` for the CPU, and `GpuRenderer::Impl::drawWorld` for the GPU. Sprites are the

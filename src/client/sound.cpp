@@ -13,51 +13,56 @@ const char* kSoundNames[SND_COUNT] = {"swing", "hit", "miss", "shoot", "cast", "
 }
 
 bool Sound::init() {
-    if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) { std::printf("audio disabled: %s\n", SDL_GetError()); return false; }
-    SDL_AudioSpec want{}, have{};
-    want.freq = 44100;
-    want.format = AUDIO_F32SYS;
-    want.channels = 2;
-    want.samples = 1024;
-    want.callback = &Sound::callback;
-    want.userdata = this;
-    dev_ = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
-    if (!dev_) { std::printf("audio disabled: %s\n", SDL_GetError()); return false; }
-    rate_ = have.freq;
+    if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) { std::printf("audio disabled: %s\n", SDL_GetError()); return false; }
+    const SDL_AudioSpec spec{SDL_AUDIO_F32, 2, 44100};
+    stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, &Sound::streamCallback, this);
+    if (!stream_) { std::printf("audio disabled: %s\n", SDL_GetError()); return false; }
+    rate_ = spec.freq;   // SDL resamples to the device format if necessary
     synth();
-    SDL_PauseAudioDevice(dev_, 0);
+    SDL_ResumeAudioDevice(SDL_GetAudioStreamDevice(stream_));
     return true;
 }
 
 void Sound::shutdown() {
-    if (dev_) SDL_CloseAudioDevice(dev_);
-    dev_ = 0;
+    // Destroying a device stream also closes its audio device.
+    if (stream_) SDL_DestroyAudioStream(stream_);
+    stream_ = nullptr;
 }
 
 void Sound::play(SoundId id, float volume, float pan) {
-    if (!dev_ || id < 0 || id >= SND_COUNT || samples_[id].empty()) return;
+    if (!stream_ || id < 0 || id >= SND_COUNT || samples_[id].empty()) return;
     volume *= master_;
     if (volume < 0.01f) return;
     pan = clampf(pan, -1, 1);
-    SDL_LockAudioDevice(dev_);
+    SDL_LockAudioStream(stream_);
     if (voices_.size() < 24) voices_.push_back({id, 0, volume * (1 - std::max(0.0f, pan) * 0.7f), volume * (1 + std::min(0.0f, pan) * 0.7f)});
-    SDL_UnlockAudioDevice(dev_);
+    SDL_UnlockAudioStream(stream_);
 }
 
-void Sound::callback(void* ud, Uint8* stream, int len) {
+void Sound::streamCallback(void* ud, SDL_AudioStream* stream, int additional_amount, int total_amount) {
+    (void)total_amount;
+    if (additional_amount <= 0) return;
+    // The stream lock is held during this callback, so voices_, samples_ and mixBuf_ are safe here.
     Sound* s = (Sound*)ud;
-    float* out = (float*)stream;
-    int frames = len / (int)(sizeof(float) * 2);
-    std::memset(stream, 0, len);
-    for (auto& v : s->voices_) {
-        const auto& smp = s->samples_[v.id];
+    size_t count = (size_t)additional_amount / sizeof(float);
+    if (s->mixBuf_.size() < count) s->mixBuf_.resize(count);
+    int frames = (int)(count / 2);
+    if (frames <= 0) return;
+    s->mix(s->mixBuf_.data(), frames);
+    SDL_PutAudioStreamData(stream, s->mixBuf_.data(), frames * 2 * (int)sizeof(float));
+}
+
+void Sound::mix(float* out, int frames) {
+    std::memset(out, 0, (size_t)frames * 2 * sizeof(float));
+    for (auto& v : voices_) {
+        const auto& smp = samples_[v.id];
         for (int i = 0; i < frames && v.pos < smp.size(); i++, v.pos++) {
             out[i * 2] += smp[v.pos] * v.l;
             out[i * 2 + 1] += smp[v.pos] * v.r;
         }
     }
     for (int i = 0; i < frames * 2; i++) out[i] = std::tanh(out[i]);  // soft clip
-    s->voices_.erase(std::remove_if(s->voices_.begin(), s->voices_.end(), [s](const Voice& v) { return v.pos >= s->samples_[v.id].size(); }), s->voices_.end());
+    voices_.erase(std::remove_if(voices_.begin(), voices_.end(), [this](const Voice& v) { return v.pos >= samples_[v.id].size(); }), voices_.end());
 }
 
 void Sound::synth() {
@@ -228,26 +233,25 @@ void Sound::synth() {
 }
 
 void Sound::loadOverrides(const std::string& dataDir) {
-    if (!dev_) return;
+    if (!stream_) return;
     for (int i = 0; i < SND_COUNT; i++) {
         std::string path = dataDir + "/sfx/" + kSoundNames[i] + ".wav";
-        SDL_AudioSpec spec;
+        SDL_AudioSpec spec{};
         Uint8* buf = nullptr;
         Uint32 len = 0;
         if (!SDL_LoadWAV(path.c_str(), &spec, &buf, &len)) continue;
-        SDL_AudioCVT cvt;
-        if (SDL_BuildAudioCVT(&cvt, spec.format, spec.channels, spec.freq, AUDIO_F32SYS, 1, rate_) >= 0) {
-            cvt.len = (int)len;
-            std::vector<Uint8> work(len * cvt.len_mult);
-            std::memcpy(work.data(), buf, len);
-            cvt.buf = work.data();
-            if (SDL_ConvertAudio(&cvt) == 0) {
-                size_t n = cvt.len_cvt / sizeof(float);
-                SDL_LockAudioDevice(dev_);
-                samples_[i].assign((float*)work.data(), (float*)work.data() + n);
-                SDL_UnlockAudioDevice(dev_);
-            }
+        const SDL_AudioSpec src{spec.format, spec.channels, spec.freq};
+        const SDL_AudioSpec dst{SDL_AUDIO_F32, 1, rate_};
+        Uint8* out = nullptr;
+        int outLen = 0;
+        if (SDL_ConvertAudioSamples(&src, buf, (int)len, &dst, &out, &outLen) && out && outLen > 0) {
+            const float* first = reinterpret_cast<const float*>(out);
+            size_t n = (size_t)outLen / sizeof(float);
+            SDL_LockAudioStream(stream_);
+            samples_[i].assign(first, first + n);
+            SDL_UnlockAudioStream(stream_);
         }
-        SDL_FreeWAV(buf);
+        SDL_free(out);
+        SDL_free(buf);
     }
 }

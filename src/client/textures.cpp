@@ -3,8 +3,8 @@
 // Any picture can be replaced by a PNG in data/gfx/ (see Assets::loadOverrides).
 #include "client/textures.h"
 
-#include <SDL.h>
-#include <SDL_image.h>
+#include <SDL3/SDL.h>
+#include <SDL3_image/SDL_image.h>
 
 #include <algorithm>
 #include <cmath>
@@ -1511,13 +1511,13 @@ void shrinkToFit(Texture& t, int maxSide) {
 bool loadPng(const std::string& path, Texture& out) {
     SDL_Surface* s = IMG_Load(path.c_str());
     if (!s) return false;
-    SDL_Surface* c = SDL_ConvertSurfaceFormat(s, SDL_PIXELFORMAT_ARGB8888, 0);
-    SDL_FreeSurface(s);
+    SDL_Surface* c = SDL_ConvertSurface(s, SDL_PIXELFORMAT_ARGB8888);
+    SDL_DestroySurface(s);
     if (!c) return false;
     Texture n(c->w, c->h);
     for (int y = 0; y < c->h; y++)
         std::memcpy(&n.px[y * c->w], (uint8_t*)c->pixels + y * c->pitch, c->w * 4);
-    SDL_FreeSurface(c);
+    SDL_DestroySurface(c);
     n.computeTop();
     shrinkToFit(n, MAX_ART_SIZE);   // draw big, the game scales it down
     out = std::move(n);
@@ -1590,15 +1590,15 @@ Assets::ExportResult Assets::exportPngs(const std::string& dir, const ExportOpti
         if (!o.anim && isAnimFrame(name)) continue;
         std::string path = dir + "/" + name + ".png";
         if (!o.force && fileExists(path)) { r.kept++; continue; }
-        SDL_Surface* s = SDL_CreateRGBSurfaceWithFormat(0, tex->w * k, tex->h * k, 32, SDL_PIXELFORMAT_ARGB8888);
+        SDL_Surface* s = SDL_CreateSurface(tex->w * k, tex->h * k, SDL_PIXELFORMAT_ARGB8888);
         if (!s) { r.failed++; continue; }
         for (int y = 0; y < tex->h * k; y++) {
             uint32_t* row = (uint32_t*)((uint8_t*)s->pixels + y * s->pitch);
             for (int x = 0; x < tex->w * k; x++) row[x] = tex->px[(y / k) * tex->w + x / k];
         }
-        if (IMG_SavePNG(s, path.c_str()) == 0) r.written++;
-        else { r.failed++; std::printf("could not write %s: %s\n", path.c_str(), IMG_GetError()); }
-        SDL_FreeSurface(s);
+        if (IMG_SavePNG(s, path.c_str())) r.written++;
+        else { r.failed++; std::printf("could not write %s: %s\n", path.c_str(), SDL_GetError()); }
+        SDL_DestroySurface(s);
     }
     return r;
 }

@@ -2,7 +2,7 @@
 // they follow the physical key position on any keyboard layout).
 #pragma once
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 #include <string>
 
@@ -66,7 +66,7 @@ struct KeyBinds {
         set(K_SWAP_WEAPON, SDL_SCANCODE_Y);
     }
     bool is(int a, SDL_Scancode sc) const { return sc != SDL_SCANCODE_UNKNOWN && (key[a][0] == sc || key[a][1] == sc); }
-    bool held(int a, const Uint8* ks) const {
+    bool held(int a, const bool* ks) const {
         return (key[a][0] != SDL_SCANCODE_UNKNOWN && ks[key[a][0]]) || (key[a][1] != SDL_SCANCODE_UNKNOWN && ks[key[a][1]]);
     }
     static std::string keyName(SDL_Scancode sc) {

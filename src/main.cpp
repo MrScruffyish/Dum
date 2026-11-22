@@ -11,8 +11,9 @@
 //            --res <WxH> (3D view resolution, default from Options) --window <WxH> --fullscreen --seed <n>
 //            --gpu / --cpu (renderer, default from Options), --no-ammo (dedicated: unlimited shots)
 //   developer: --spawn goblin,orc [--awake]   --screenshot out.png [--frames N] [--turn rad]
-#include <SDL.h>
-#include <SDL_image.h>
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
+#include <SDL3_image/SDL_image.h>
 
 #include <cctype>
 #include <chrono>
@@ -187,7 +188,7 @@ struct App {
     }
 
     void makeClient(std::shared_ptr<ClientNet> cnet) {
-        client = std::make_unique<Client>(cnet, set.name, classIndex(), &assets, &sound, set.autoPickup, &set.keys);
+        client = std::make_unique<Client>(cnet, set.name, classIndex(), &assets, &sound, set.autoPickup, &set.keys, win);
         client->mouseSens = 0.00175f * set.mouse;   // per window pixel of mouse movement
         client->turnSpeed = set.turnSpeed;
         client->strongAim = set.strongAim;
@@ -203,7 +204,7 @@ struct App {
     void keepHosting(bool quitAfter) {
         if (client && client->autoPickup != set.autoPickup) { set.autoPickup = client->autoPickup; set.save(); }
         client.reset();   // our character leaves like any player (kept for when we come back)
-        SDL_SetRelativeMouseMode(SDL_FALSE);
+        if (win) SDL_SetWindowRelativeMouseMode(win, false);
         quitAfterHosting = quitAfter;
         status.clear();
         screen = Screen::HostOnly;
@@ -235,7 +236,7 @@ struct App {
         client.reset();
         server.reset();
         serverNet.reset();
-        SDL_SetRelativeMouseMode(SDL_FALSE);
+        if (win) SDL_SetWindowRelativeMouseMode(win, false);
         screen = Screen::Main;
         sel = 0;
     }
@@ -293,10 +294,10 @@ struct App {
             if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
                 if (screen == Screen::Name) { if (!editBuf.empty()) set.name = editBuf; screen = Screen::Main; }
                 else { if (!editBuf.empty()) set.address = editBuf; screen = Screen::Class; sel = classIndex(); }
-                SDL_StopTextInput();
+                SDL_StopTextInput(win);
                 set.save();
             } else if (k == SDLK_ESCAPE) {
-                SDL_StopTextInput();
+                SDL_StopTextInput(win);
                 screen = Screen::Main;
             } else if (k == SDLK_BACKSPACE && !editBuf.empty()) {
                 editBuf.pop_back();
@@ -305,8 +306,8 @@ struct App {
         }
         if (screen == Screen::Class) {
             int n = (int)gData.classes.size();
-            if (k == SDLK_UP || k == SDLK_w) sel = (sel + n - 1) % n;
-            else if (k == SDLK_DOWN || k == SDLK_s) sel = (sel + 1) % n;
+            if (k == SDLK_UP || k == SDLK_W) sel = (sel + n - 1) % n;
+            else if (k == SDLK_DOWN || k == SDLK_S) sel = (sel + 1) % n;
             else if (k == SDLK_ESCAPE) { screen = Screen::Main; sel = 0; }
             else if (k == SDLK_RETURN || k == SDLK_SPACE || k == SDLK_KP_ENTER) {
                 set.cls = gData.classes[sel].id;
@@ -317,23 +318,23 @@ struct App {
         }
         if (screen == Screen::Controls) {
             if (bindSlot >= 0) {
-                if (k != SDLK_ESCAPE) set.keys.bind(sel, bindSlot, SDL_GetScancodeFromKey(k));
+                if (k != SDLK_ESCAPE) set.keys.bind(sel, bindSlot, SDL_GetScancodeFromKey(k, nullptr));
                 bindSlot = -1;
                 set.save();
                 return;
             }
-            if (k == SDLK_UP || k == SDLK_w) sel = (sel + K_COUNT - 1) % K_COUNT;
-            else if (k == SDLK_DOWN || k == SDLK_s) sel = (sel + 1) % K_COUNT;
+            if (k == SDLK_UP || k == SDLK_W) sel = (sel + K_COUNT - 1) % K_COUNT;
+            else if (k == SDLK_DOWN || k == SDLK_S) sel = (sel + 1) % K_COUNT;
             else if (k == SDLK_RETURN || k == SDLK_KP_ENTER) bindSlot = 0;
             else if (k == SDLK_TAB) bindSlot = 1;
             else if (k == SDLK_DELETE || k == SDLK_BACKSPACE) { set.keys.key[sel][1] = SDL_SCANCODE_UNKNOWN; set.save(); }
-            else if (k == SDLK_r) { set.keys.defaults(); set.save(); }
+            else if (k == SDLK_R) { set.keys.defaults(); set.save(); }
             else if (k == SDLK_ESCAPE) { screen = Screen::Main; sel = 0; }
             return;
         }
         if (screen == Screen::Options) {
-            if (k == SDLK_UP || k == SDLK_w) sel = (sel + O_COUNT - 1) % O_COUNT;
-            else if (k == SDLK_DOWN || k == SDLK_s) sel = (sel + 1) % O_COUNT;
+            if (k == SDLK_UP || k == SDLK_W) sel = (sel + O_COUNT - 1) % O_COUNT;
+            else if (k == SDLK_DOWN || k == SDLK_S) sel = (sel + 1) % O_COUNT;
             else if (k == SDLK_ESCAPE) { screen = Screen::Main; sel = 0; }
             else if (k == SDLK_LEFT || k == SDLK_RIGHT || k == SDLK_RETURN || k == SDLK_SPACE) {
                 int d = k == SDLK_LEFT ? -1 : 1;
@@ -379,8 +380,8 @@ struct App {
                         int i = d > 0 ? 0 : n - 1;   // next bigger / smaller size than now
                         if (d > 0) { while (i < n && kWin[i][0] <= cw) i++; if (i == n) i = 0; }
                         else { while (i >= 0 && kWin[i][0] >= cw) i--; if (i < 0) i = n - 1; }
-                        SDL_DisplayMode dm;
-                        if (SDL_GetDesktopDisplayMode(SDL_GetWindowDisplayIndex(win), &dm) == 0 && kWin[i][0] > dm.w) i = 0;
+                        const SDL_DisplayMode* dm = SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(win));
+                        if (dm && kWin[i][0] > dm->w) i = 0;
                         set.winW = kWin[i][0];
                         set.winH = kWin[i][1];
                         SDL_SetWindowSize(win, set.winW, set.winH);
@@ -404,7 +405,7 @@ struct App {
             return;
         }
         if (screen == Screen::HostChoice) {
-            if (k == SDLK_UP || k == SDLK_w || k == SDLK_DOWN || k == SDLK_s) sel = 1 - sel;
+            if (k == SDLK_UP || k == SDLK_W || k == SDLK_DOWN || k == SDLK_S) sel = 1 - sel;
             else if (k == SDLK_ESCAPE) { screen = Screen::Main; sel = 0; }
             else if (k == SDLK_RETURN || k == SDLK_SPACE || k == SDLK_KP_ENTER) {
                 loadSave = sel == 0;
@@ -417,8 +418,8 @@ struct App {
         int n = (int)items.size();
         sel = clampi(sel, 0, n - 1);
         MenuId id = items[sel].first;
-        if (k == SDLK_UP || k == SDLK_w) sel = (sel + n - 1) % n;
-        else if (k == SDLK_DOWN || k == SDLK_s) sel = (sel + 1) % n;
+        if (k == SDLK_UP || k == SDLK_W) sel = (sel + n - 1) % n;
+        else if (k == SDLK_DOWN || k == SDLK_S) sel = (sel + 1) % n;
         else if (k == SDLK_LEFT || k == SDLK_RIGHT) {
             int d = k == SDLK_LEFT ? -1 : 1;
             if (id == M_ADVENTURE) cycleAdventure(d);
@@ -437,8 +438,8 @@ struct App {
                     if (Server::peekSave(savePath(Mode::Host)).ok) { screen = Screen::HostChoice; sel = 0; }
                     else { screen = Screen::Class; sel = classIndex(); }
                     break;
-                case M_JOIN: mode = Mode::Join; screen = Screen::Address; editBuf = set.address; SDL_StartTextInput(); break;
-                case M_NAME: screen = Screen::Name; editBuf = set.name; SDL_StartTextInput(); break;
+                case M_JOIN: mode = Mode::Join; screen = Screen::Address; editBuf = set.address; SDL_StartTextInput(win); break;
+                case M_NAME: screen = Screen::Name; editBuf = set.name; SDL_StartTextInput(win); break;
                 case M_DIFFICULTY: if (!abyssChosen()) cycleDifficulty(1); set.save(); break;
                 case M_SCORES: screen = Screen::Scores; sel = 0; break;
                 case M_ADVENTURE: cycleAdventure(1); set.save(); break;
@@ -459,7 +460,7 @@ struct App {
 
     void toggleFullscreen() {
         set.fullscreen = !set.fullscreen;
-        SDL_SetWindowFullscreen(win, set.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+        SDL_SetWindowFullscreen(win, set.fullscreen);
         set.save();
     }
 
@@ -714,10 +715,10 @@ struct App {
         r->endUi();
         SDL_UpdateTexture(tex, nullptr, r->fb.data(), r->W * 4);
         SDL_RenderClear(sdlr);
-        SDL_RenderCopy(sdlr, tex, nullptr, nullptr);
+        SDL_RenderTexture(sdlr, tex, nullptr, nullptr);
         if (r->layered() && r->uiUsed()) {
             SDL_UpdateTexture(uiTex, nullptr, r->uiLayer().data(), Renderer::UI_W * 4);
-            SDL_RenderCopy(sdlr, uiTex, nullptr, nullptr);
+            SDL_RenderTexture(sdlr, uiTex, nullptr, nullptr);
         }
         SDL_RenderPresent(sdlr);
     }
@@ -729,24 +730,36 @@ struct App {
         if (gpu) { if (r) r->resize(w, h); else r = std::make_unique<Renderer>(w, h); r->setGpu(true); return; }
         if (tex) SDL_DestroyTexture(tex);
         tex = SDL_CreateTexture(sdlr, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, w, h);
+        if (tex) SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);   // crisp pixels
         if (!uiTex) {
             uiTex = SDL_CreateTexture(sdlr, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, Renderer::UI_W, Renderer::UI_H);
             SDL_SetTextureBlendMode(uiTex, SDL_BLENDMODE_BLEND);
+            if (uiTex) SDL_SetTextureScaleMode(uiTex, SDL_SCALEMODE_NEAREST);
         }
-        SDL_RenderSetLogicalSize(sdlr, w, h);
+        SDL_SetRenderLogicalPresentation(sdlr, w, h, SDL_LOGICAL_PRESENTATION_LETTERBOX);
         if (r) r->resize(w, h); else r = std::make_unique<Renderer>(w, h);
         r->setGpu(false);
     }
 
-    // Window coordinates -> 3D view coordinates (SDL does this itself for the CPU renderer).
+    // Window coordinates -> 3D view coordinates. SDL3 no longer scales events for us, and
+    // the GPU path does its own letterboxing, so handle both renderers here. Relative motion
+    // (xrel/yrel) is deliberately left alone: mouse sensitivity is per window pixel.
     void mapMouse(SDL_Event& e) const {
-        if (!gpu) return;
-        int vx, vy, vw, vh;
-        gpu->viewRect(vx, vy, vw, vh);
-        if (vw <= 0 || vh <= 0) return;
-        auto conv = [&](Sint32& x, Sint32& y) { x = (x - vx) * r->W / vw; y = (y - vy) * r->H / vh; };
-        if (e.type == SDL_MOUSEMOTION) conv(e.motion.x, e.motion.y);
-        if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) conv(e.button.x, e.button.y);
+        float* x = nullptr;
+        float* y = nullptr;
+        if (e.type == SDL_EVENT_MOUSE_MOTION) { x = &e.motion.x; y = &e.motion.y; }
+        else if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP) { x = &e.button.x; y = &e.button.y; }
+        if (!x || !y || !r) return;
+        if (gpu) {
+            int vx, vy, vw, vh;
+            gpu->viewRect(vx, vy, vw, vh);
+            if (vw <= 0 || vh <= 0) return;
+            *x = (*x - vx) * r->W / vw;
+            *y = (*y - vy) * r->H / vh;
+        } else if (sdlr) {
+            float lx, ly;
+            if (SDL_RenderCoordinatesFromWindow(sdlr, *x, *y, &lx, &ly)) { *x = lx; *y = ly; }
+        }
     }
 
     // Create (or re-create) the window for the GPU or the CPU renderer. If OpenGL fails, the
@@ -767,8 +780,9 @@ struct App {
             if (win) { SDL_DestroyWindow(win); win = nullptr; }
         };
         auto make = [&](bool gl) {
-            win = SDL_CreateWindow("Dum", x, y, w, h,
-                                   SDL_WINDOW_RESIZABLE | (gl ? SDL_WINDOW_OPENGL : 0) | (set.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
+            win = SDL_CreateWindow("Dum", w, h,
+                                   SDL_WINDOW_RESIZABLE | (gl ? SDL_WINDOW_OPENGL : 0) | (set.fullscreen ? SDL_WINDOW_FULLSCREEN : 0));
+            if (win) SDL_SetWindowPosition(win, x, y);
             return win != nullptr;
         };
         destroy();
@@ -788,10 +802,10 @@ struct App {
         }
         if (!ok) {
             if (!make(false)) { err = std::string("window: ") + SDL_GetError(); return false; }
-            sdlr = SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
-            if (!sdlr) sdlr = SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE);
+            sdlr = SDL_CreateRenderer(win, nullptr);   // default (accelerated where available)
+            if (sdlr) SDL_SetRenderVSync(sdlr, 1);
+            if (!sdlr) sdlr = SDL_CreateRenderer(win, SDL_SOFTWARE_RENDERER);
             if (!sdlr) { err = std::string("renderer: ") + SDL_GetError(); return false; }
-            SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");  // crisp pixels
         }
         set.gpu = gpu != nullptr;
         applyResolution(r ? r->W : set.renderW, r ? r->H : set.renderH);
@@ -884,11 +898,10 @@ int main(int argc, char** argv) {
         return rc;
     }
 
-    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0) {
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
         std::fprintf(stderr, "dum: SDL init failed: %s\n", SDL_GetError());
         return 1;
     }
-    IMG_Init(IMG_INIT_PNG);
 
     App app;
     app.dataDir = dataDir;
@@ -918,7 +931,6 @@ int main(int argc, char** argv) {
             std::printf("Files in %s replace the built-in art. Delete a file to get the generated picture back.\n", dir.c_str());
         else
             std::printf("These are templates: copy the ones you finish into data/gfx/ to use them.\n");
-        IMG_Quit();
         SDL_Quit();
         return 0;
     }
@@ -938,7 +950,8 @@ int main(int argc, char** argv) {
     app.seed = seed;
 
     // Mouse turning uses real mouse movement, whatever the window size or resolution.
-    SDL_SetHint(SDL_HINT_MOUSE_RELATIVE_SCALING, "0");
+    // SDL3 no longer scales mouse events (nor has SDL_HINT_MOUSE_RELATIVE_SCALING);
+    // App::mapMouse maps absolute positions explicitly and leaves xrel/yrel alone.
     if (opt.count("cpu")) app.set.gpu = false;
     if (opt.count("gpu")) app.set.gpu = true;
     {
@@ -1021,9 +1034,9 @@ int main(int argc, char** argv) {
                 std::vector<uint32_t> pic;
                 if (app.gpu) { app.gpu->present(*app.r, false); pic = app.gpu->readPixels(pw, ph); }
                 else pic = app.r->composite();
-                SDL_Surface* s = SDL_CreateRGBSurfaceWithFormatFrom(pic.data(), pw, ph, 32, pw * 4, SDL_PIXELFORMAT_ARGB8888);
+                SDL_Surface* s = SDL_CreateSurfaceFrom(pw, ph, SDL_PIXELFORMAT_ARGB8888, pic.data(), pw * 4);
                 IMG_SavePNG(s, shotPath.c_str());
-                SDL_FreeSurface(s);
+                SDL_DestroySurface(s);
                 std::printf("saved %s\n", shotPath.c_str());
                 if (app.client) std::printf("client: depth %d, %d tiles seen\n", app.client->debugDepth(), app.client->debugSeenTiles());
                 break;
@@ -1037,35 +1050,35 @@ int main(int argc, char** argv) {
 
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
-            if (e.type == SDL_QUIT) {
+            if (e.type == SDL_EVENT_QUIT) {
                 // Closing the window while friends play on our server: keep hosting (close again to end it).
                 if (app.screen == Screen::Playing && app.othersPlaying()) app.keepHosting(true);
                 else if (app.screen == Screen::HostOnly) app.endHosting("The host has closed the game. It is saved.");
                 else app.running = false;
                 continue;
             }
-            if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED && !app.set.fullscreen) {
+            if (e.type == SDL_EVENT_WINDOW_RESIZED && !app.set.fullscreen) {
                 app.set.winW = e.window.data1;
                 app.set.winH = e.window.data2;
             }
-            app.mapMouse(e);   // GPU: window pixels -> 3D view pixels
+            app.mapMouse(e);   // window pixels -> 3D view pixels (both renderers)
             // Mouse positions come in 3D-view pixels; the HUD and menus use 640x360.
             float us = app.r->uiScale();
             if (us != 1.0f) {
-                if (e.type == SDL_MOUSEMOTION) { e.motion.x = (int)(e.motion.x * us); e.motion.y = (int)(e.motion.y * us); }
-                if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) { e.button.x = (int)(e.button.x * us); e.button.y = (int)(e.button.y * us); }
+                if (e.type == SDL_EVENT_MOUSE_MOTION) { e.motion.x *= us; e.motion.y *= us; }
+                if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP) { e.button.x *= us; e.button.y *= us; }
             }
-            if (e.type == SDL_KEYDOWN && (e.key.keysym.sym == SDLK_F11 ||
-                                          (e.key.keysym.sym == SDLK_RETURN && (e.key.keysym.mod & KMOD_ALT)))) {
+            if (e.type == SDL_EVENT_KEY_DOWN && (e.key.key == SDLK_F11 ||
+                                          (e.key.key == SDLK_RETURN && (e.key.mod & SDL_KMOD_ALT)))) {
                 app.toggleFullscreen();
                 continue;
             }
-            if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_F3 && !e.key.repeat) { showFps = !showFps; continue; }
+            if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_F3 && !e.key.repeat) { showFps = !showFps; continue; }
             if (app.screen == Screen::Playing && app.client) {
                 app.client->event(e);
             } else {
-                if (e.type == SDL_KEYDOWN) app.menuKey(e.key.keysym.sym);
-                if (e.type == SDL_TEXTINPUT && (app.screen == Screen::Name || app.screen == Screen::Address) && app.editBuf.size() < 40)
+                if (e.type == SDL_EVENT_KEY_DOWN) app.menuKey(e.key.key);
+                if (e.type == SDL_EVENT_TEXT_INPUT && (app.screen == Screen::Name || app.screen == Screen::Address) && app.editBuf.size() < 40)
                     app.editBuf += e.text.text;
             }
         }
@@ -1083,7 +1096,7 @@ int main(int argc, char** argv) {
             }
             app.client->update(dt * speed);
             bool grab = app.client->wantsMouseGrab() && (SDL_GetWindowFlags(app.win) & SDL_WINDOW_INPUT_FOCUS);
-            if ((bool)SDL_GetRelativeMouseMode() != grab) SDL_SetRelativeMouseMode(grab ? SDL_TRUE : SDL_FALSE);
+            if (SDL_GetWindowRelativeMouseMode(app.win) != grab) SDL_SetWindowRelativeMouseMode(app.win, grab);
             app.client->draw(*app.r);
             if (!app.status.empty() && app.mode == Mode::Host && app.client->inGame()) {
                 static double shown = 0;
@@ -1134,7 +1147,6 @@ int main(int argc, char** argv) {
     if (app.sdlr) SDL_DestroyRenderer(app.sdlr);
     app.gpu.reset();
     SDL_DestroyWindow(app.win);
-    IMG_Quit();
     SDL_Quit();
     return 0;
 }

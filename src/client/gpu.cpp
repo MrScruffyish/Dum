@@ -1,7 +1,7 @@
 // Dum - OpenGL renderer implementation. See gpu.h.
 #include "client/gpu.h"
 
-#include <SDL_opengl.h>
+#include <SDL3/SDL_opengl.h>
 
 #include <cmath>
 #include <cstddef>
@@ -581,7 +581,7 @@ GpuRenderer::~GpuRenderer() {
             for (GLuint pr : {p_->worldProg, p_->spriteProg, p_->skyProg, p_->layerProg})
                 if (pr) gl.DeleteProgram(pr);
         }
-        SDL_GL_DeleteContext(ctx_);
+        SDL_GL_DestroyContext(ctx_);
     }
 }
 
@@ -598,7 +598,7 @@ bool GpuRenderer::init(SDL_Window* win, std::string& err) {
     SDL_GL_MakeCurrent(win, ctx_);
     std::string missing;
     if (!gl.load(missing)) { err = "OpenGL function missing: " + missing; return false; }
-    if (SDL_GL_SetSwapInterval(-1) != 0) SDL_GL_SetSwapInterval(1);   // vsync (adaptive if possible)
+    if (!SDL_GL_SetSwapInterval(-1)) SDL_GL_SetSwapInterval(1);   // vsync (adaptive if possible)
     const char* ven = (const char*)gl.GetString(GL_RENDERER);
     const char* ver = (const char*)gl.GetString(GL_VERSION);
     info_ = std::string(ven ? ven : "?") + ", OpenGL " + (ver ? ver : "?");
@@ -700,7 +700,7 @@ void GpuRenderer::present(Renderer& r, bool swap) {
     SDL_GL_MakeCurrent(win_, ctx_);
     r.endUi();
     int dw, dh, ww, wh;
-    SDL_GL_GetDrawableSize(win_, &dw, &dh);
+    SDL_GetWindowSizeInPixels(win_, &dw, &dh);
     SDL_GetWindowSize(win_, &ww, &wh);
     I.lastW = dw; I.lastH = dh;
     // Letterbox to the Renderer's shape (in drawable pixels, which may be more than window pixels).

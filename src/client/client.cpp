@@ -37,8 +37,8 @@ void panel(Renderer& r, int x, int y, int w, int h, const std::string& title) {
 }  // namespace
 
 Client::Client(std::shared_ptr<ClientNet> net, const std::string& name, int cls, Assets* assets, Sound* sound, bool autoPick,
-               const KeyBinds* keys)
-    : autoPickup(autoPick), keys_(keys), net_(net), assets_(assets), sound_(sound), name_(name), cls_(cls) {
+               const KeyBinds* keys, SDL_Window* window)
+    : autoPickup(autoPick), keys_(keys), window_(window), net_(net), assets_(assets), sound_(sound), name_(name), cls_(cls) {
     addLog("Connecting...", UI_DIM);
 }
 
@@ -245,8 +245,8 @@ void Client::openUi(Ui u) {
     ui_ = (ui_ == u) ? Ui::None : u;
     invPick_ = -1;
     invDelete_ = -1;
-    if (ui_ == Ui::Chat) { chat_.clear(); SDL_StartTextInput(); }
-    else SDL_StopTextInput();
+    if (ui_ == Ui::Chat) { chat_.clear(); if (window_) SDL_StartTextInput(window_); }
+    else if (window_) SDL_StopTextInput(window_);
     if (ui_ == Ui::Menu) menuSel_ = 0;
 }
 
@@ -416,11 +416,11 @@ std::string Client::floorUseHint(const ItemStack& s) const {
 
 void Client::invAction(SDL_Keycode k) {
     int rows = EQ_COUNT + INV_SIZE;
-    bool enter = k == SDLK_RETURN || k == SDLK_e || k == SDLK_SPACE || k == SDLK_KP_ENTER;
+    bool enter = k == SDLK_RETURN || k == SDLK_E || k == SDLK_SPACE || k == SDLK_KP_ENTER;
     if (invPick_ >= 0) {
         // Choosing a replacement for equipment slot invPick_.
-        if (k == SDLK_UP || k == SDLK_w) invStep(-1);
-        else if (k == SDLK_DOWN || k == SDLK_s || k == SDLK_TAB) invStep(1);
+        if (k == SDLK_UP || k == SDLK_W) invStep(-1);
+        else if (k == SDLK_DOWN || k == SDLK_S || k == SDLK_TAB) invStep(1);
         else if (enter) {
             int slot = invSel_ - EQ_COUNT;
             if (slot >= 0 && invFits(slot, invPick_)) action(A_INV_USE, slot, invPick_ + 1);   // into this very slot
@@ -429,7 +429,7 @@ void Client::invAction(SDL_Keycode k) {
         } else if (k == SDLK_BACKSPACE || k == SDLK_LEFT || k == SDLK_ESCAPE) {
             invSel_ = invPick_;
             invPick_ = -1;
-        } else if (k == SDLK_u || k == SDLK_t) {
+        } else if (k == SDLK_U || k == SDLK_T) {
             action(A_UNEQUIP, invPick_);
             invSel_ = invPick_;
             invPick_ = -1;
@@ -449,8 +449,8 @@ void Client::invAction(SDL_Keycode k) {
         return;
     }
     invDelete_ = -1;
-    if (k == SDLK_UP || k == SDLK_w) invStep(-1);
-    else if (k == SDLK_DOWN || k == SDLK_s) invStep(1);
+    if (k == SDLK_UP || k == SDLK_W) invStep(-1);
+    else if (k == SDLK_DOWN || k == SDLK_S) invStep(1);
     else if ((k == SDLK_LEFT || k == SDLK_RIGHT) && invSel_ < EQ_COUNT) {
         // The other equipment column, same row (or its last one).
         int col = 1 - invSel_ / EQ_ROWS, row = invSel_ % EQ_ROWS;
@@ -469,11 +469,11 @@ void Client::invAction(SDL_Keycode k) {
             else if (!me_.equip[slot].empty()) action(A_UNEQUIP, slot);
             else addLog(std::string("You have nothing in your pack to use as ") + kEquipNames[slot] + ".", UI_DIM);
         } else action(A_INV_USE, slot);
-    } else if ((k == SDLK_u || k == SDLK_t) && equipRow) {
+    } else if ((k == SDLK_U || k == SDLK_T) && equipRow) {
         action(A_UNEQUIP, slot);
-    } else if (k == SDLK_d && !equipRow) {
-        action(A_INV_DROP, slot, (SDL_GetModState() & KMOD_SHIFT) ? 1 : 0);
-    } else if (k == SDLK_g && !equipRow) {
+    } else if (k == SDLK_D && !equipRow) {
+        action(A_INV_DROP, slot, (SDL_GetModState() & SDL_KMOD_SHIFT) ? 1 : 0);
+    } else if (k == SDLK_G && !equipRow) {
         int pid = nearestPlayerId(3.0f);
         if (!pid) addLog("Nobody is close enough to give anything to.", UI_DIM);
         else action(A_INV_GIVE, slot, pid);
@@ -481,23 +481,23 @@ void Client::invAction(SDL_Keycode k) {
 }
 
 void Client::event(const SDL_Event& e) {
-    if (e.type == SDL_TEXTINPUT && ui_ == Ui::Chat) {
+    if (e.type == SDL_EVENT_TEXT_INPUT && ui_ == Ui::Chat) {
         if (chat_.size() < 100) chat_ += e.text.text;
         return;
     }
-    if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_F7 && !e.key.repeat && ui_ != Ui::Chat) {
+    if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_F7 && !e.key.repeat && ui_ != Ui::Chat) {
         mathMode_ = !mathMode_;
         if (!mathMode_) cancelMath();
         addLog(mathMode_ ? "Math mode ON: even the monsters are confused." : "Math mode off.", UI_HI);
         return;
     }
     if (mathTarget_) {
-        if (e.type == SDL_TEXTINPUT) {
+        if (e.type == SDL_EVENT_TEXT_INPUT) {
             if (mathBuf_.size() < 48) mathBuf_ += e.text.text;
             return;
         }
-        if (e.type == SDL_KEYDOWN) {
-            SDL_Keycode k = e.key.keysym.sym;
+        if (e.type == SDL_EVENT_KEY_DOWN) {
+            SDL_Keycode k = e.key.key;
             if (k == SDLK_ESCAPE) cancelMath();
             else if (k == SDLK_RETURN || k == SDLK_KP_ENTER) submitMath();
             else if (k == SDLK_BACKSPACE && !mathBuf_.empty()) mathBuf_.pop_back();
@@ -505,11 +505,11 @@ void Client::event(const SDL_Event& e) {
         }
         return;   // no walking, swinging or menu while an answer is open
     }
-    if (e.type == SDL_MOUSEMOTION && ui_ == Ui::None) {
+    if (e.type == SDL_EVENT_MOUSE_MOTION && ui_ == Ui::None) {
         turnAccum_ += e.motion.xrel * mouseSens;
         return;
     }
-    if (ui_ == Ui::Inventory && e.type == SDL_MOUSEBUTTONDOWN) {
+    if (ui_ == Ui::Inventory && e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
         int row = invRowAt(e.button.x, e.button.y);
         if (row >= 0) {
             invDelete_ = -1;
@@ -520,7 +520,7 @@ void Client::event(const SDL_Event& e) {
         }
         return;
     }
-    if (ui_ == Ui::Shop && e.type == SDL_MOUSEBUTTONDOWN) {
+    if (ui_ == Ui::Shop && e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
         int side, row = shopRowAt(e.button.x, e.button.y, side);
         if (row >= 0) {
             shopSide_ = side;
@@ -529,7 +529,7 @@ void Client::event(const SDL_Event& e) {
         }
         return;
     }
-    if (ui_ == Ui::Spells && e.type == SDL_MOUSEBUTTONDOWN) {
+    if (ui_ == Ui::Spells && e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
         int row = bookRowAt(e.button.x, e.button.y);
         if (row >= 0) {
             bookSel_ = row;
@@ -537,36 +537,36 @@ void Client::event(const SDL_Event& e) {
         }
         return;
     }
-    if (ui_ == Ui::Spells && e.type == SDL_MOUSEWHEEL) {
+    if (ui_ == Ui::Spells && e.type == SDL_EVENT_MOUSE_WHEEL) {
         bookKey(e.wheel.y > 0 ? SDLK_UP : SDLK_DOWN);
         return;
     }
-    if (ui_ == Ui::Inventory && e.type == SDL_MOUSEWHEEL) {
+    if (ui_ == Ui::Inventory && e.type == SDL_EVENT_MOUSE_WHEEL) {
         invAction(e.wheel.y > 0 ? SDLK_UP : SDLK_DOWN);
         return;
     }
-    if (e.type == SDL_MOUSEBUTTONDOWN && ui_ == Ui::None) {
+    if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && ui_ == Ui::None) {
         if (e.button.button == SDL_BUTTON_LEFT) attackHeld_ = true;
         if (e.button.button == SDL_BUTTON_RIGHT) castHeld_ = true;
         return;
     }
-    if (e.type == SDL_MOUSEBUTTONUP) {
+    if (e.type == SDL_EVENT_MOUSE_BUTTON_UP) {
         if (e.button.button == SDL_BUTTON_LEFT) attackHeld_ = false;
         if (e.button.button == SDL_BUTTON_RIGHT) castHeld_ = false;
         return;
     }
-    if (e.type == SDL_MOUSEWHEEL && ui_ == Ui::None) {
+    if (e.type == SDL_EVENT_MOUSE_WHEEL && ui_ == Ui::None) {
         cycleQuick(e.wheel.y < 0 ? 1 : -1);
         return;
     }
-    if (e.type == SDL_KEYUP) {
-        if (keys_->is(K_ATTACK, e.key.keysym.scancode)) attackHeld_ = false;
-        if (keys_->is(K_CAST, e.key.keysym.scancode)) castHeld_ = false;
+    if (e.type == SDL_EVENT_KEY_UP) {
+        if (keys_->is(K_ATTACK, e.key.scancode)) attackHeld_ = false;
+        if (keys_->is(K_CAST, e.key.scancode)) castHeld_ = false;
         return;
     }
-    if (e.type != SDL_KEYDOWN) return;
-    SDL_Keycode k = e.key.keysym.sym;
-    SDL_Scancode sc = e.key.keysym.scancode;
+    if (e.type != SDL_EVENT_KEY_DOWN) return;
+    SDL_Keycode k = e.key.key;
+    SDL_Scancode sc = e.key.scancode;
     const KeyBinds& kb = *keys_;
 
     if (ui_ == Ui::Chat) {
@@ -586,8 +586,8 @@ void Client::event(const SDL_Event& e) {
         return;
     }
     if (ui_ == Ui::Menu) {
-        if (k == SDLK_UP || k == SDLK_w) menuSel_ = (menuSel_ + 2) % 3;
-        else if (k == SDLK_DOWN || k == SDLK_s) menuSel_ = (menuSel_ + 1) % 3;
+        if (k == SDLK_UP || k == SDLK_W) menuSel_ = (menuSel_ + 2) % 3;
+        else if (k == SDLK_DOWN || k == SDLK_S) menuSel_ = (menuSel_ + 1) % 3;
         else if (k == SDLK_ESCAPE) ui_ = Ui::None;
         else if (k == SDLK_RETURN || k == SDLK_SPACE || k == SDLK_KP_ENTER) {
             if (menuSel_ == 0) ui_ = Ui::None;
@@ -625,7 +625,7 @@ void Client::event(const SDL_Event& e) {
 
     if (kb.is(K_USE, sc)) {
         // Shift+E uses what lies at your feet (read a scroll, wear gear on the spot).
-        bool direct = (SDL_GetModState() & KMOD_SHIFT) != 0;
+        bool direct = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
         if (!tryOpenShop(angle_)) action(A_USE, direct ? 2 : 0);
     }
     else if (kb.is(K_AUTOFIGHT, sc)) {
@@ -715,7 +715,7 @@ void Client::move(float dt) {
     turnAccum_ = 0;
     if (ui_ != Ui::None && ui_ != Ui::Map) return;
     if (me_.dead) { stopAuto(""); return; }
-    const Uint8* ks = SDL_GetKeyboardState(nullptr);
+    const bool* ks = SDL_GetKeyboardState(nullptr);
     const KeyBinds& kb = *keys_;
     float turn = 0;
     if (kb.held(K_TURN_L, ks)) turn -= 1;
@@ -1838,14 +1838,14 @@ void Client::shopKey(SDL_Keycode k) {
     const StoreDef& st = gData.stores[shopIdx_];
     int rows = shopSide_ == 0 ? (int)st.items.size() : INV_SIZE;
     if (k == SDLK_ESCAPE) { ui_ = Ui::None; return; }
-    if (k == SDLK_TAB || k == SDLK_LEFT || k == SDLK_RIGHT || k == SDLK_a || k == SDLK_d) {
+    if (k == SDLK_TAB || k == SDLK_LEFT || k == SDLK_RIGHT || k == SDLK_A || k == SDLK_D) {
         shopSide_ = 1 - shopSide_;
         shopSel_ = 0;
         return;
     }
-    if (k == SDLK_UP || k == SDLK_w) shopSel_ = (shopSel_ + rows - 1) % std::max(1, rows);
-    else if (k == SDLK_DOWN || k == SDLK_s) shopSel_ = (shopSel_ + 1) % std::max(1, rows);
-    else if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE || k == SDLK_e || k == SDLK_b) {
+    if (k == SDLK_UP || k == SDLK_W) shopSel_ = (shopSel_ + rows - 1) % std::max(1, rows);
+    else if (k == SDLK_DOWN || k == SDLK_S) shopSel_ = (shopSel_ + 1) % std::max(1, rows);
+    else if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE || k == SDLK_E || k == SDLK_B) {
         if (shopSide_ == 0) action(A_SHOP_BUY, shopIdx_, shopSel_);
         else action(A_SHOP_SELL, shopIdx_, shopSel_);
     }
@@ -2027,8 +2027,8 @@ void Client::bookKey(SDL_Keycode k) {
     int n = (int)e.size();
     if (n == 0) { if (k == SDLK_RETURN || k == SDLK_ESCAPE) ui_ = Ui::None; return; }
     bookSel_ = clampi(bookSel_, 0, n - 1);
-    if (k == SDLK_UP || k == SDLK_w) bookSel_ = (bookSel_ + n - 1) % n;
-    else if (k == SDLK_DOWN || k == SDLK_s) bookSel_ = (bookSel_ + 1) % n;
+    if (k == SDLK_UP || k == SDLK_W) bookSel_ = (bookSel_ + n - 1) % n;
+    else if (k == SDLK_DOWN || k == SDLK_S) bookSel_ = (bookSel_ + 1) % n;
     else if (k == SDLK_PAGEUP) bookSel_ = std::max(0, bookSel_ - 5);
     else if (k == SDLK_PAGEDOWN) bookSel_ = std::min(n - 1, bookSel_ + 5);
     int v = e[bookSel_];
@@ -2045,7 +2045,7 @@ void Client::bookKey(SDL_Keycode k) {
         }
     } else if (k == SDLK_DELETE || k == SDLK_BACKSPACE) {
         if (cur >= 0) { action(A_SET_QUICK, cur, -1); me_.quick[cur] = -1; }
-    } else if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE || k == SDLK_e) {
+    } else if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE || k == SDLK_E) {
         // Select it (putting it on the first free key if needed) and go back to the game.
         if (cur < 0) {
             for (int i = 0; i < NUM_QUICK && cur < 0; i++)

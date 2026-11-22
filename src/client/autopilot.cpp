@@ -289,10 +289,10 @@ void Client::travelKey(SDL_Keycode k) {
     int n = (int)travelOpts_.size();
     int pick = -1;
     if (k == SDLK_ESCAPE) { ui_ = Ui::None; return; }
-    if (k == SDLK_UP || k == SDLK_w) travelSel_ = (travelSel_ + n - 1) % n;
-    else if (k == SDLK_DOWN || k == SDLK_s) travelSel_ = (travelSel_ + 1) % n;
-    else if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE || k == SDLK_e) pick = travelSel_;
-    else if (k >= SDLK_1 && k <= SDLK_9 && k - SDLK_1 < n) pick = k - SDLK_1;
+    if (k == SDLK_UP || k == SDLK_W) travelSel_ = (travelSel_ + n - 1) % n;
+    else if (k == SDLK_DOWN || k == SDLK_S) travelSel_ = (travelSel_ + 1) % n;
+    else if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE || k == SDLK_E) pick = travelSel_;
+    else if (k >= SDLK_1 && k <= SDLK_9 && (int)(k - SDLK_1) < n) pick = (int)(k - SDLK_1);
     if (pick < 0) return;
     ui_ = Ui::None;
     travel_ = travelOpts_[pick];
