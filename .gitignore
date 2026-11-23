@@ -3,3 +3,8 @@ build-win/
 *.o
 .vscode/
 .idea/
+
+# Save files written by dum_selftest in the source directory
+campaign_test.sav
+quick_test.sav
+selftest.sav
