@@ -81,8 +81,8 @@ name = The Crypt Gate
 depth = 2                  # strength of random monsters/items on this map
 lit = no                   # yes = the whole map is lit
 monsters = no              # yes = also add random monsters and items
-wall = dark                # brick cave moss dark wood blood
-floor = stone              # stone dirt tiles wood grass cobble
+wall = dark                # brick cave moss dark wood blood worn seep
+floor = stone              # stone dirt tiles wood grass cobble dust cracked ash stain
 place z = monster zombie
 place b = monster cave_bat awake
 place t = item torch

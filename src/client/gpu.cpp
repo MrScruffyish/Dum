@@ -59,6 +59,7 @@ namespace {
     X(void, Uniform1f, (GLint, GLfloat))                                                        \
     X(void, Uniform2f, (GLint, GLfloat, GLfloat))                                               \
     X(void, Uniform3f, (GLint, GLfloat, GLfloat, GLfloat))                                      \
+    X(void, Uniform3fv, (GLint, GLsizei, const GLfloat*))                                       \
     X(void, Uniform4f, (GLint, GLfloat, GLfloat, GLfloat, GLfloat))                             \
     X(void, Uniform4fv, (GLint, GLsizei, const GLfloat*))                                       \
     X(void, GenVertexArrays, (GLsizei, GLuint*))                                                \
@@ -97,6 +98,7 @@ layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec2 aUV;
 layout(location = 2) in vec2 aTile;
 layout(location = 3) in float aShade;
+layout(location = 4) in float aKind;   // 0 floor, 1 ceiling, 2 wall
 uniform vec2 uCam, uDir, uRight;
 uniform float uPlaneLen, uShift;
 uniform vec2 uNearFar;
@@ -104,6 +106,8 @@ out vec2 vUV;
 out vec2 vWorld;
 flat out ivec2 vTile;
 out float vShade;
+out float vDepth;
+flat out int vKind;
 void main() {
     vec2 d = aPos.xy - uCam;
     float ty = dot(d, uDir), tx = dot(d, uRight);
@@ -113,24 +117,28 @@ void main() {
     vWorld = aPos.xy;
     vTile = ivec2(aTile);
     vShade = aShade;
+    vDepth = ty;
+    vKind = int(aKind + 0.5);
 }
 )";
 
 const char* kLightFn = R"(
 uniform sampler2D uAmb;
 uniform usampler2D uVis;
-uniform vec4 uLights[32];   // x, y, 1/radius^2, intensity
+uniform vec4 uLights[32];      // x, y, 1/radius^2, intensity
+uniform vec3 uLightColors[32]; // each light's RGB tint
 uniform int uNumLights;
-float lightAt(vec2 p, ivec2 tile) {
-    float l = texelFetch(uAmb, tile, 0).r;
+vec3 lightAt(vec2 p, ivec2 tile) {
+    float a = texelFetch(uAmb, tile, 0).r;
+    vec3 c = vec3(a);
     uint m = texelFetch(uVis, tile, 0).r;
     for (int i = 0; i < uNumLights; i++) {
         if ((m & (1u << uint(i))) == 0u) continue;
         vec2 d = p - uLights[i].xy;
         float f = 1.0 - dot(d, d) * uLights[i].z;
-        if (f > 0.0) l += f * uLights[i].w;
+        if (f > 0.0) c += f * f * (3.0 - 2.0 * f) * uLights[i].w * uLightColors[i];
     }
-    return min(l, 1.4);
+    return min(c, vec3(1.4));
 }
 )";
 
@@ -139,11 +147,33 @@ in vec2 vUV;
 in vec2 vWorld;
 flat in ivec2 vTile;
 in float vShade;
+in float vDepth;
+flat in int vKind;
 uniform sampler2D uTex;
+uniform vec2 uRes;
+uniform float uFog;
 out vec4 oColor;
+const vec3 FOG_COL = vec3(9.0, 12.0, 16.0) / 255.0;
+float fogAt(float d) { return clamp((d - 3.0) / 22.0, 0.0, 0.72) * uFog; }
+float vigAt(vec2 p) {
+    vec2 n = p / uRes * 2.0 - 1.0;
+    return 1.0 - 0.28 * clamp(n.x * n.x * 0.75 + n.y * n.y, 0.0, 1.0);
+}
 void main() {
     vec3 c = texture(uTex, vUV).rgb;
-    oColor = vec4(c * lightAt(vWorld, vTile) * vShade, 1.0);
+    float ao;
+    if (vKind == 2) {
+        float v = clamp(vUV.y, 0.0, 1.0);
+        ao = 1.0 - 0.18 * clamp((v - 0.78) / 0.22, 0.0, 1.0) - 0.05 * (1.0 - clamp(v / 0.08, 0.0, 1.0));
+    } else {
+        vec2 f = fract(vWorld);
+        float edge = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
+        ao = 0.9 + 0.1 * clamp(edge / 0.12, 0.0, 1.0);
+    }
+    vec3 col = c * lightAt(vWorld, vTile) * vShade * ao;
+    col = mix(col, FOG_COL, fogAt(vDepth));
+    col *= vigAt(gl_FragCoord.xy);
+    oColor = vec4(col, 1.0);
 }
 )";
 
@@ -155,28 +185,40 @@ uniform vec2 uCam, uDir, uRight;
 uniform float uPlaneLen, uShift;
 uniform vec2 uNearFar;
 out vec2 vUV;
+out float vDepth;
 void main() {
     vec2 d = aPos.xy - uCam;
     float ty = dot(d, uDir), tx = dot(d, uRight);
     float n = uNearFar.x, f = uNearFar.y;
     gl_Position = vec4(tx / uPlaneLen, (aPos.z - 0.5) * 2.0 + uShift * ty, (f + n) / (f - n) * ty - 2.0 * f * n / (f - n), ty);
     vUV = aUV;
+    vDepth = ty;
 }
 )";
 
 const char* kSpriteFS = R"(#version 330 core
 in vec2 vUV;
+in float vDepth;
 uniform sampler2D uTex;
-uniform float uLight;
+uniform vec3 uLight;      // light colour * intensity (white for fullbright)
 uniform vec4 uTint;       // rgb, amount
 uniform int uDither;
+uniform vec2 uRes;
+uniform float uFog;       // 0 for fullbright/glowing sprites
+uniform float uSide;      // small left/right lighting bias
 out vec4 oColor;
+const vec3 FOG_COL = vec3(9.0, 12.0, 16.0) / 255.0;
+float vigAt(vec2 p) {
+    vec2 n = p / uRes * 2.0 - 1.0;
+    return 1.0 - 0.28 * clamp(n.x * n.x * 0.75 + n.y * n.y, 0.0, 1.0);
+}
 void main() {
     vec4 c = texture(uTex, vUV);
     if (c.a < 0.5) discard;
     if (uDither == 1 && ((int(gl_FragCoord.x) + int(gl_FragCoord.y)) & 1) == 1) discard;
-    vec3 col = c.rgb * uLight;
+    vec3 col = c.rgb * uLight * (1.0 + uSide * (vUV.x * 2.0 - 1.0)) * vigAt(gl_FragCoord.xy);
     col = mix(col, uTint.rgb, uTint.a);
+    col = mix(col, FOG_COL, clamp((vDepth - 3.0) / 22.0, 0.0, 0.72) * uFog);
     oColor = vec4(col, 1.0);
 }
 )";
@@ -194,10 +236,13 @@ void main() {
 const char* kSkyFS = R"(#version 330 core
 in float vY;
 uniform float uH, uHorizon;
+uniform vec2 uRes;
 out vec4 oColor;
 void main() {
     float k = clamp((uHorizon - vY) / (uH * 0.5), 0.0, 1.0);
-    oColor = vec4(mix(vec3(0.604, 0.722, 0.847), vec3(0.165, 0.290, 0.541), k), 1.0);
+    vec2 n = gl_FragCoord.xy / uRes * 2.0 - 1.0;
+    float vig = 1.0 - 0.28 * clamp(n.x * n.x * 0.75 + n.y * n.y, 0.0, 1.0);
+    oColor = vec4(mix(vec3(0.604, 0.722, 0.847), vec3(0.165, 0.290, 0.541), k) * vig, 1.0);
 }
 )";
 
@@ -280,7 +325,7 @@ Texture scale2x(const Texture& t) {
     return o;
 }
 
-struct Vtx { float x, y, z, u, v, tx, ty, shade; };
+struct Vtx { float x, y, z, u, v, tx, ty, shade, kind = 0; };  // kind: 0 floor, 1 ceiling, 2 wall
 
 }  // namespace
 
@@ -309,9 +354,9 @@ struct GpuRenderer::Impl {
     // uniform locations
     struct Cam { GLint cam, dir, right, planeLen, shift, nearFar; };
     Cam wCam{}, sCam{};
-    GLint wTex = -1, wAmb = -1, wVis = -1, wLights = -1, wNum = -1;
-    GLint sTex = -1, sLight = -1, sTint = -1, sDither = -1;
-    GLint skyH = -1, skyHorizon = -1, lTex = -1;
+    GLint wTex = -1, wAmb = -1, wVis = -1, wLights = -1, wLightCols = -1, wNum = -1, wRes = -1, wFog = -1;
+    GLint sTex = -1, sLight = -1, sTint = -1, sDither = -1, sRes = -1, sFog = -1, sSide = -1;
+    GLint skyH = -1, skyHorizon = -1, skyRes = -1, lTex = -1;
 
     GLuint texture(const Texture& t);
     void buildMesh(const Map& m, const Assets& a);
@@ -366,14 +411,14 @@ void GpuRenderer::Impl::buildMesh(const Map& m, const Assets& a) {
                 bool hazard = Map::tileHazard(tile);
                 const Texture* ft = hazard ? &a.hazardFloors[Map::hazardIndex(tile)]
                                            : tile == T_STAIRS_DOWN ? &a.stairsDown : tile == T_STAIRS_UP ? &a.stairsUp
-                                           : tile == T_TRAPDOOR ? &a.trapdoor : &a.floors[m.floorTex[idx] & 7];
+                                           : tile == T_TRAPDOOR ? &a.trapdoor : &a.floors[m.floorTex[idx] & 15];
                 float fs = hazard ? 1.2f : 1.0f;
-                quad(ft, {fx, fy, 0, 0, 0, fx, fy, fs}, {X, fy, 0, 1, 0, fx, fy, fs}, {X, Y, 0, 1, 1, fx, fy, fs}, {fx, Y, 0, 0, 1, fx, fy, fs});
+                quad(ft, {fx, fy, 0, 0, 0, fx, fy, fs, 0}, {X, fy, 0, 1, 0, fx, fy, fs, 0}, {X, Y, 0, 1, 1, fx, fy, fs, 0}, {fx, Y, 0, 0, 1, fx, fy, fs, 0});
                 if (m.flags[idx] & F_OUTDOOR) {
                     hasSky = true;
                 } else {
                     const Texture* ct = tile == T_STAIRS_UP ? &a.stairsUpCeil : (m.floorTex[idx] == FT_DIRT ? &a.ceilingCave : &a.ceiling);
-                    quad(ct, {fx, fy, 1, 0, 0, fx, fy, 0.8f}, {fx, Y, 1, 0, 1, fx, fy, 0.8f}, {X, Y, 1, 1, 1, fx, fy, 0.8f}, {X, fy, 1, 1, 0, fx, fy, 0.8f});
+                    quad(ct, {fx, fy, 1, 0, 0, fx, fy, 0.8f, 1}, {fx, Y, 1, 0, 1, fx, fy, 0.8f, 1}, {X, Y, 1, 1, 1, fx, fy, 0.8f, 1}, {X, fy, 1, 1, 0, fx, fy, 0.8f, 1});
                 }
                 continue;
             }
@@ -386,19 +431,19 @@ void GpuRenderer::Impl::buildMesh(const Map& m, const Assets& a) {
             // u runs the way the software renderer maps it (so pictures aren't mirrored); v = 0 at the top.
             if (open(x + 1, y)) {   // east face, seen looking west: u = y fraction
                 float lx = fx + 1, ly = fy;
-                quad(wt, {X, fy, 1, 0, 0, lx, ly, 1}, {X, Y, 1, 1, 0, lx, ly, 1}, {X, Y, 0, 1, 1, lx, ly, 1}, {X, fy, 0, 0, 1, lx, ly, 1});
+                quad(wt, {X, fy, 1, 0, 0, lx, ly, 1, 2}, {X, Y, 1, 1, 0, lx, ly, 1, 2}, {X, Y, 0, 1, 1, lx, ly, 1, 2}, {X, fy, 0, 0, 1, lx, ly, 1, 2});
             }
             if (open(x - 1, y)) {   // west face: u = 1 - y fraction
                 float lx = fx - 1, ly = fy;
-                quad(wt, {fx, Y, 1, 0, 0, lx, ly, 1}, {fx, fy, 1, 1, 0, lx, ly, 1}, {fx, fy, 0, 1, 1, lx, ly, 1}, {fx, Y, 0, 0, 1, lx, ly, 1});
+                quad(wt, {fx, Y, 1, 0, 0, lx, ly, 1, 2}, {fx, fy, 1, 1, 0, lx, ly, 1, 2}, {fx, fy, 0, 1, 1, lx, ly, 1, 2}, {fx, Y, 0, 0, 1, lx, ly, 1, 2});
             }
             if (open(x, y + 1)) {   // south face (y+1 side): u = 1 - x fraction, darker side
                 float lx = fx, ly = fy + 1;
-                quad(wt, {X, Y, 1, 0, 0, lx, ly, 0.78f}, {fx, Y, 1, 1, 0, lx, ly, 0.78f}, {fx, Y, 0, 1, 1, lx, ly, 0.78f}, {X, Y, 0, 0, 1, lx, ly, 0.78f});
+                quad(wt, {X, Y, 1, 0, 0, lx, ly, 0.78f, 2}, {fx, Y, 1, 1, 0, lx, ly, 0.78f, 2}, {fx, Y, 0, 1, 1, lx, ly, 0.78f, 2}, {X, Y, 0, 0, 1, lx, ly, 0.78f, 2});
             }
             if (open(x, y - 1)) {   // north face: u = x fraction, darker side
                 float lx = fx, ly = fy - 1;
-                quad(wt, {fx, fy, 1, 0, 0, lx, ly, 0.78f}, {X, fy, 1, 1, 0, lx, ly, 0.78f}, {X, fy, 0, 1, 1, lx, ly, 0.78f}, {fx, fy, 0, 0, 1, lx, ly, 0.78f});
+                quad(wt, {fx, fy, 1, 0, 0, lx, ly, 0.78f, 2}, {X, fy, 1, 1, 0, lx, ly, 0.78f, 2}, {X, fy, 0, 1, 1, lx, ly, 0.78f, 2}, {fx, fy, 0, 0, 1, lx, ly, 0.78f, 2});
             }
         }
     std::vector<Vtx> all;
@@ -423,10 +468,13 @@ void GpuRenderer::Impl::uploadLights(const Renderer& r, const Map& m) {
     if (amb.size() == a.size()) a = amb;
     std::vector<uint32_t> vis(m.w * m.h, 0);
     int n = std::min((int)lights.size(), MAX_LIGHTS);
-    std::vector<float> L(4 * MAX_LIGHTS, 0.0f);
+    std::vector<float> L(4 * MAX_LIGHTS, 0.0f), C(3 * MAX_LIGHTS, 1.0f);
     for (int i = 0; i < n; i++) {
         const auto& li = lights[i];
         L[4 * i] = li.s.pos.x; L[4 * i + 1] = li.s.pos.y; L[4 * i + 2] = li.invR2; L[4 * i + 3] = li.s.intensity;
+        C[3 * i] = ((li.s.color >> 16) & 255) / 255.0f;
+        C[3 * i + 1] = ((li.s.color >> 8) & 255) / 255.0f;
+        C[3 * i + 2] = (li.s.color & 255) / 255.0f;
         if (li.vis.size() != vis.size()) continue;
         for (size_t k = 0; k < vis.size(); k++)
             if (li.vis[k]) vis[k] |= 1u << i;
@@ -442,6 +490,7 @@ void GpuRenderer::Impl::uploadLights(const Renderer& r, const Map& m) {
     gl.ActiveTexture(GL_TEXTURE0);
     gl.UseProgram(worldProg);
     gl.Uniform4fv(wLights, MAX_LIGHTS, L.data());
+    gl.Uniform3fv(wLightCols, MAX_LIGHTS, C.data());
     gl.Uniform1i(wNum, n);
 }
 
@@ -468,6 +517,7 @@ void GpuRenderer::Impl::drawWorld(const Renderer& r, const WorldScene& sc) {
         gl.UseProgram(skyProg);
         gl.Uniform1f(skyH, H);
         gl.Uniform1f(skyHorizon, sc.horizon);
+        gl.Uniform2f(skyRes, (float)r.W, (float)r.H);
         gl.BindVertexArray(quadVao);
         gl.DrawArrays(GL_TRIANGLES, 0, 6);
     }
@@ -479,6 +529,8 @@ void GpuRenderer::Impl::drawWorld(const Renderer& r, const WorldScene& sc) {
     uploadLights(r, m);
     gl.UseProgram(worldProg);
     setCam(wCam, sc, H);
+    gl.Uniform2f(wRes, (float)r.W, (float)r.H);
+    gl.Uniform1f(wFog, r.fogDensity());
     gl.Uniform1i(wTex, 0);
     gl.Uniform1i(wAmb, 1);
     gl.Uniform1i(wVis, 2);
@@ -510,16 +562,18 @@ void GpuRenderer::Impl::drawWorld(const Renderer& r, const WorldScene& sc) {
     gl.BufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(v.size() * sizeof(Vtx)), v.data(), GL_STREAM_DRAW);
     gl.UseProgram(spriteProg);
     setCam(sCam, sc, H);
+    gl.Uniform2f(sRes, (float)r.W, (float)r.H);
     gl.Uniform1i(sTex, 0);
     for (size_t i = 0; i < sc.sprites.size(); i++) {
         const SpriteDraw& s = sc.sprites[i];
         GLuint t = texture(*s.tex);
         gl.BindTexture(GL_TEXTURE_2D, t);
-        float light = s.fullbright ? s.brightness : s.light;
-        gl.Uniform1f(sLight, light);
+        gl.Uniform3f(sLight, s.lightColor.r, s.lightColor.g, s.lightColor.b);
         float tr = ((s.tint >> 16) & 255) / 255.0f, tg = ((s.tint >> 8) & 255) / 255.0f, tb = (s.tint & 255) / 255.0f;
         gl.Uniform4f(sTint, tr, tg, tb, s.additive ? 0.0f : s.tintAmt);
         gl.Uniform1i(sDither, s.dither ? 1 : 0);
+        gl.Uniform1f(sSide, s.sideShade);
+        gl.Uniform1f(sFog, (r.fogDensity() > 0.0f && !s.fullbright && !s.additive) ? 1.0f : 0.0f);
         if (s.additive) {
             gl.Enable(GL_BLEND);
             gl.BlendFunc(GL_ONE, GL_ONE);
@@ -621,13 +675,20 @@ bool GpuRenderer::init(SDL_Window* win, std::string& err) {
     I.wAmb = gl.GetUniformLocation(I.worldProg, "uAmb");
     I.wVis = gl.GetUniformLocation(I.worldProg, "uVis");
     I.wLights = gl.GetUniformLocation(I.worldProg, "uLights");
+    I.wLightCols = gl.GetUniformLocation(I.worldProg, "uLightColors");
     I.wNum = gl.GetUniformLocation(I.worldProg, "uNumLights");
+    I.wRes = gl.GetUniformLocation(I.worldProg, "uRes");
+    I.wFog = gl.GetUniformLocation(I.worldProg, "uFog");
     I.sTex = gl.GetUniformLocation(I.spriteProg, "uTex");
     I.sLight = gl.GetUniformLocation(I.spriteProg, "uLight");
     I.sTint = gl.GetUniformLocation(I.spriteProg, "uTint");
     I.sDither = gl.GetUniformLocation(I.spriteProg, "uDither");
+    I.sSide = gl.GetUniformLocation(I.spriteProg, "uSide");
+    I.sRes = gl.GetUniformLocation(I.spriteProg, "uRes");
+    I.sFog = gl.GetUniformLocation(I.spriteProg, "uFog");
     I.skyH = gl.GetUniformLocation(I.skyProg, "uH");
     I.skyHorizon = gl.GetUniformLocation(I.skyProg, "uHorizon");
+    I.skyRes = gl.GetUniformLocation(I.skyProg, "uRes");
     I.lTex = gl.GetUniformLocation(I.layerProg, "uTex");
 
     // Vertex layouts: world and sprites share Vtx; the screen quad is two triangles.
@@ -642,6 +703,8 @@ bool GpuRenderer::init(SDL_Window* win, std::string& err) {
         gl.VertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(Vtx), (void*)offsetof(Vtx, tx));
         gl.EnableVertexAttribArray(3);
         gl.VertexAttribPointer(3, 1, GL_FLOAT, GL_FALSE, sizeof(Vtx), (void*)offsetof(Vtx, shade));
+        gl.EnableVertexAttribArray(4);
+        gl.VertexAttribPointer(4, 1, GL_FLOAT, GL_FALSE, sizeof(Vtx), (void*)offsetof(Vtx, kind));
     };
     gl.GenVertexArrays(1, &I.worldVao); gl.GenBuffers(1, &I.worldVbo); vtxLayout(I.worldVao, I.worldVbo);
     gl.GenVertexArrays(1, &I.spriteVao); gl.GenBuffers(1, &I.spriteVbo); vtxLayout(I.spriteVao, I.spriteVbo);

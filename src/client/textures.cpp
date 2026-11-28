@@ -121,6 +121,9 @@ void shade(Texture& t, int seed) {
 }
 
 // ---------------------------------------------------------------- walls ---
+void addDamp(Texture& t, int seed, float strength);
+void addCracks(Texture& t, int seed, int count, float strength);
+
 Texture brickWall(uint32_t brick, uint32_t mortar, int seed, int bw = 16, int bh = 8) {
     Texture t(64, 64);
     for (int y = 0; y < 64; y++)
@@ -128,19 +131,24 @@ Texture brickWall(uint32_t brick, uint32_t mortar, int seed, int bw = 16, int bh
             int row = y / bh;
             int off = (row & 1) ? bw / 2 : 0;
             int bx = (x + off) / bw;
-            bool m = (y % bh == 0) || ((x + off) % bw == 0);
+            int lx = (x + off) % bw, ly = y % bh;
+            bool m = ly == 0 || lx == 0;
             float n = fbm(x, y, 8, seed, 3);
             uint32_t c;
             if (m) {
-                c = vary(mortar, 0.8f + 0.4f * n);
+                c = vary(mortar, 0.68f + 0.36f * n);
             } else {
-                float v = 0.82f + 0.3f * h2(bx, row, seed);
-                c = vary(brick, v * (0.85f + 0.3f * n));
-                if (y % bh == 1 || (x + off) % bw == 1) c = colMul(c, 1.18f);
-                if (y % bh == bh - 1 || (x + off) % bw == bw - 1) c = colMul(c, 0.75f);
+                int edge = std::min(std::min(lx, ly), std::min(bw - 1 - lx, bh - 1 - ly));
+                float f = (0.78f + 0.26f * h2(bx, row, seed)) * (0.86f + 0.28f * n);
+                if (edge == 1) f *= 1.14f;          // narrow bevel top-left
+                else if (edge == 0) f *= 0.66f;     // recessed mortar
+                else if (lx >= bw - 2 || ly >= bh - 2) f *= 0.84f;
+                if (h2(bx * 7 + lx, row * 7 + ly, seed + 17) > 0.965f) f *= 0.62f;  // small chips
+                c = vary(brick, f);
             }
             t.set(x, y, c);
         }
+    addCracks(t, seed + 41, 5, 0.4f);
     return t;
 }
 
@@ -150,10 +158,13 @@ Texture caveWall(uint32_t base, int seed) {
         for (int x = 0; x < 64; x++) {
             float n = fbm(x, y, 4, seed, 5);
             float cr = fbm(x, y, 8, seed + 99, 2);
-            float f = 0.55f + 0.8f * n;
+            float strata = std::sin((float)y * (6.2831853f / 64.0f) * 3.0f + n * 5.0f) * 0.06f;
+            float f = 0.52f + 0.78f * n + strata;
             if (std::fabs(cr - 0.5f) < 0.025f) f *= 0.45f;  // cracks
             t.set(x, y, vary(base, f));
         }
+    addDamp(t, seed + 13, 0.7f);
+    addCracks(t, seed + 71, 4, 0.42f);
     return t;
 }
 
@@ -162,11 +173,17 @@ Texture woodWall(uint32_t base, int seed) {
     for (int y = 0; y < 64; y++)
         for (int x = 0; x < 64; x++) {
             int plank = x / 16;
+            int px = x % 16, py = y % 32;
             float grain = std::sin((y * 0.35f + fbm(x, y, 4, seed + plank, 2) * 8.0f + plank * 2.1f)) * 0.5f + 0.5f;
-            float f = 0.75f + 0.25f * grain + 0.15f * (h2(plank, 0, seed) - 0.5f);
-            if (x % 16 == 0) f *= 0.45f;
-            if (x % 16 == 15) f *= 0.75f;
-            if ((y == 6 || y == 57) && (x % 16 == 4 || x % 16 == 11)) f = 0.3f;  // nails
+            float f = 0.72f + 0.24f * grain + 0.14f * (h2(plank, 0, seed) - 0.5f);
+            // A couple of muted knots per plank.
+            float ky = (float)(8 + plank * 7 % 20);
+            float kd = std::sqrt((float)((px - 8) * (px - 8)) + (float)((py - ky) * (py - ky)));
+            if (kd < 4.0f) f *= 0.74f + 0.11f * kd;
+            if (px == 0) f *= 0.42f;
+            else if (px == 1) f *= 1.12f;
+            else if (px == 15) f *= 0.78f;
+            if ((y == 6 || y == 57) && (px == 4 || px == 11)) f = 0.28f;  // dark nail heads
             t.set(x, y, vary(base, f));
         }
     return t;
@@ -180,11 +197,29 @@ Texture darkBlocks(uint32_t base, int seed) {
             int bx = (x + off) / 32;
             int lx = (x + off) % 32, ly = y % 16;
             float n = fbm(x, y, 8, seed, 4);
-            float f = (0.75f + 0.3f * h2(bx, row, seed)) * (0.8f + 0.4f * n);
-            if (lx == 0 || ly == 0) f *= 0.35f;
-            else if (lx == 1 || ly == 1) f *= 1.3f;
-            else if (lx == 31 || ly == 15) f *= 0.6f;
+            float f = (0.72f + 0.3f * h2(bx, row, seed)) * (0.82f + 0.4f * n);
+            if (lx == 0 || ly == 0) f *= 0.38f;
+            else if (lx == 1 || ly == 1) f *= 1.22f;
+            else if (lx == 31 || ly == 15) f *= 0.66f;
             t.set(x, y, vary(base, f));
+        }
+    addDamp(t, seed + 23, 0.6f);
+    addCracks(t, seed + 59, 3, 0.38f);
+    return t;
+}
+
+Texture ceilingTex() {
+    Texture t = darkBlocks(0xFF4A4848, 15);
+    for (int y = 0; y < 64; y++)
+        for (int x = 0; x < 64; x++) {
+            bool beam = y >= 28 && y <= 34;
+            bool cross = x >= 29 && x <= 35 && ((y >= 8 && y <= 23) || (y >= 41 && y <= 56));
+            float f = 1.0f;
+            if (beam || cross) f = 0.62f + 0.1f * fbm(x, y, 8, 33, 2);
+            else if (y == 27 || y == 35) f = 1.12f;
+            uint32_t c = colMul(t.at(x, y), f);
+            if (fbm(x, y, 8, 37, 3) > 0.68f) c = colMix(c, 0xFF6A665E, 0.12f);  // dust
+            t.set(x, y, c);
         }
     return t;
 }
@@ -199,13 +234,78 @@ void addMoss(Texture& t, int seed) {
         }
 }
 
-void addBlood(Texture& t, int seed) {
-    for (int x = 0; x < 64; x++) {
-        if (h2(x / 3, 0, seed) < 0.75f) continue;
-        int len = (int)(10 + 40 * h2(x / 3, 1, seed));
-        for (int y = 0; y < len; y++)
-            t.set(x, y, colMix(t.at(x, y), 0xFF500808, 0.75f * (1.0f - (float)y / len)));
+// Scenery grime is deliberately low-contrast and irregular: it should read as part of the
+// masonry/ground, never as a pick-up or a door outline.
+void addDamp(Texture& t, int seed, float strength = 1.0f) {
+    for (int y = 0; y < 64; y++)
+        for (int x = 0; x < 64; x++) {
+            float n = fbm(x, y, 4, seed, 4);
+            float streak = fbm(x, y, 8, seed + 31, 3);
+            float band = 0.5f + 0.5f * std::sin((float)y * (6.2831853f / 64.0f) + streak * 4.0f);
+            float amt = clampf((n * 0.7f + band * 0.3f - 0.56f) * strength, 0.0f, 0.32f);
+            if (amt > 0.003f) t.set(x, y, colMix(t.at(x, y), 0xFF26302C, amt));
+        }
+}
+void addCracks(Texture& t, int seed, int count, float strength = 0.55f) {
+    Rng r((uint32_t)seed);
+    auto dot = [&](int x, int y, float f) {
+        x &= 63; y &= 63;
+        t.set(x, y, colMul(t.get(x, y), f));
+    };
+    for (int c = 0; c < count; c++) {
+        int x = r.range(0, 63), y = r.range(0, 63);
+        float a = r.frand() * 6.2831853f;
+        int len = r.range(6, 18);
+        for (int i = 0; i < len; i++) {
+            a += (r.frand() - 0.5f) * 0.28f;
+            x += (int)std::lround(std::cos(a));
+            y += (int)std::lround(std::sin(a));
+            dot(x, y, 1.0f - strength);
+            if (r.chance(35)) dot(x + 1, y, 1.0f - strength * 0.45f);
+        }
     }
+}
+void addBlood(Texture& t, int seed) {
+    // Diffuse old stains, not bright vertical stripes: blood on scenery is not a switch.
+    for (int y = 0; y < 64; y++)
+        for (int x = 0; x < 64; x++) {
+            float n = fbm(x, y, 4, seed, 4);
+            float run = fbm(x, y, 8, seed + 5, 2);
+            float amt = clampf((n * 0.75f + run * 0.25f - 0.62f) * 1.1f, 0.0f, 0.28f);
+            if (amt > 0.004f) t.set(x, y, colMix(t.at(x, y), 0xFF420C0C, amt));
+        }
+}
+void addDust(Texture& t, int seed, float strength = 1.0f) {
+    for (int y = 0; y < 64; y++)
+        for (int x = 0; x < 64; x++) {
+            float n = fbm(x, y, 4, seed, 4);
+            float amt = clampf((n - 0.55f) * strength, 0.0f, 0.26f);
+            if (amt > 0.003f) t.set(x, y, colMix(t.at(x, y), 0xFF9A9286, amt));
+        }
+}
+// A few muted flecks in dusty floors: broken stone and bone splinters, tiny and low-contrast
+// so they stay ground detail rather than looking like dropped items.
+void addFlecks(Texture& t, int seed, int count) {
+    Rng r((uint32_t)seed);
+    for (int i = 0; i < count; i++) {
+        int x = r.range(0, 63), y = r.range(0, 63), len = r.range(1, 3);
+        uint32_t c = 0xFF8E887C;
+        for (int k = 0; k < len; k++) {
+            int px = (x + k) & 63, py = y & 63;
+            t.set(px, py, colMix(t.get(px, py), c, 0.18f));
+        }
+    }
+}
+// Broad, noise-softened stain. No edge, symbol or repeated shape: old spills are part of the
+// ground, not a door or a collectable waiting to be found.
+void addStain(Texture& t, int seed, uint32_t color, float strength = 1.0f) {
+    for (int y = 0; y < 64; y++)
+        for (int x = 0; x < 64; x++) {
+            float n = fbm(x, y, 3, seed, 4);
+            float fine = fbm(x, y, 7, seed + 9, 3);
+            float a = clampf((n * 0.78f + fine * 0.22f - 0.50f) * strength, 0.0f, 0.20f);
+            if (a > 0.003f) t.set(x, y, colMix(t.at(x, y), color, a));
+        }
 }
 
 Texture doorTex(bool locked) {
@@ -311,14 +411,25 @@ Texture flagstones(uint32_t base, int seed) {
     Texture t(64, 64);
     for (int y = 0; y < 64; y++)
         for (int x = 0; x < 64; x++) {
-            int bx = x / 16, by = y / 16;
+            int by = y / 16;
             int ox = (by & 1) ? 8 : 0;
-            bx = ((x + ox) / 16);
-            bool gap = (y % 16 == 0) || ((x + ox) % 16 == 0);
+            int sx = (x + ox) % 16, sy = y % 16;
+            int bx = (x + ox) / 16;
+            bool gap = sy == 0 || sx == 0;
             float n = fbm(x, y, 8, seed, 3);
-            float f = gap ? 0.35f : (0.75f + 0.25f * h2(bx, by, seed)) * (0.85f + 0.3f * n);
+            float f;
+            if (gap) {
+                f = 0.3f + 0.1f * n;
+            } else {
+                int edge = std::min(std::min(sx, sy), std::min(15 - sx, 15 - sy));
+                f = (0.74f + 0.24f * h2(bx, by, seed)) * (0.86f + 0.28f * n);
+                if (edge == 1) f *= 1.14f;
+                else if (sx >= 14 || sy >= 14) f *= 0.82f;
+            }
             t.set(x, y, vary(base, f));
         }
+    addDamp(t, seed + 7, 0.55f);
+    addCracks(t, seed + 19, 4, 0.36f);
     return t;
 }
 Texture dirtFloor(uint32_t base, int seed) {
@@ -326,10 +437,12 @@ Texture dirtFloor(uint32_t base, int seed) {
     for (int y = 0; y < 64; y++)
         for (int x = 0; x < 64; x++) {
             float n = fbm(x, y, 4, seed, 5);
-            float f = 0.6f + 0.7f * n;
-            if (h2(x, y, seed + 9) > 0.97f) f *= 1.4f;  // pebbles
+            float f = 0.58f + 0.68f * n;
+            if (h2(x, y, seed + 9) > 0.97f) f *= 1.25f;  // small embedded pebbles
+            if (h2(x, y, seed + 21) < 0.035f) f *= 0.68f;
             t.set(x, y, vary(base, f));
         }
+    addDust(t, seed + 4, 0.6f);
     return t;
 }
 Texture checkerFloor(uint32_t a, uint32_t b, int seed) {
@@ -337,11 +450,15 @@ Texture checkerFloor(uint32_t a, uint32_t b, int seed) {
     for (int y = 0; y < 64; y++)
         for (int x = 0; x < 64; x++) {
             bool which = ((x / 16) + (y / 16)) & 1;
+            int sx = x % 16, sy = y % 16;
             float n = fbm(x, y, 8, seed, 3);
-            float f = 0.85f + 0.3f * n;
-            if (x % 16 == 0 || y % 16 == 0) f *= 0.6f;
+            float f = 0.82f + 0.28f * n;
+            int edge = std::min(std::min(sx, sy), std::min(15 - sx, 15 - sy));
+            if (edge == 0) f *= 0.55f;
+            else if (edge == 1) f *= 1.1f;
             t.set(x, y, vary(which ? a : b, f));
         }
+    addCracks(t, seed + 29, 3, 0.3f);
     return t;
 }
 Texture plankFloor(uint32_t base, int seed) {
@@ -350,11 +467,45 @@ Texture plankFloor(uint32_t base, int seed) {
         for (int x = 0; x < 64; x++) {
             int plank = y / 8;
             int seg = (x + plank * 23) / 32;
+            int sx = (x + plank * 23) % 32, sy = y % 8;
             float grain = std::sin(x * 0.3f + fbm(x, y, 4, seed + plank, 2) * 6.0f) * 0.5f + 0.5f;
-            float f = (0.72f + 0.2f * grain) * (0.85f + 0.3f * h2(seg, plank, seed));
-            if (y % 8 == 0 || (x + plank * 23) % 32 == 0) f *= 0.45f;
+            float f = (0.7f + 0.2f * grain) * (0.86f + 0.28f * h2(seg, plank, seed));
+            if (sy == 0 || sx == 0) f *= 0.45f;
+            else if (sy == 1 || sx == 1) f *= 1.1f;
+            if (sy == 4 && sx % 16 == 6) f *= 0.66f;  // old nail
             t.set(x, y, vary(base, f));
         }
+    return t;
+}
+Texture dustFloor(int seed) {
+    Texture t = dirtFloor(0xFF625A50, seed);
+    addDust(t, seed + 11, 1.25f);
+    addFlecks(t, seed + 12, 18);
+    addCracks(t, seed + 13, 2, 0.28f);
+    return t;
+}
+Texture crackedFloor(int seed) {
+    Texture t = flagstones(0xFF625E58, seed);
+    addCracks(t, seed + 23, 9, 0.52f);
+    addDamp(t, seed + 24, 0.45f);
+    return t;
+}
+Texture ashFloor(int seed) {
+    Texture t = flagstones(0xFF55514B, seed);
+    for (int y = 0; y < 64; y++)
+        for (int x = 0; x < 64; x++) {
+            float n = fbm(x, y, 4, seed + 31, 4);
+            uint32_t c = colMix(t.at(x, y), 0xFF302E2B, 0.20f + 0.16f * n);
+            if (n > 0.74f) c = colMix(c, 0xFF6B675F, 0.07f);   // pale dust, very faint
+            t.set(x, y, c);
+        }
+    addFlecks(t, seed + 32, 10);
+    return t;
+}
+Texture stainFloor(int seed) {
+    Texture t = flagstones(0xFF5A524C, seed);
+    addStain(t, seed + 41, 0xFF341612, 1.0f);
+    addDamp(t, seed + 42, 0.35f);
     return t;
 }
 Texture grassFloor(int seed) {
@@ -1343,8 +1494,12 @@ void Assets::build() {
     walls[WT_WOOD] = woodWall(0xFF8A6038, 5);
     walls[WT_BLOOD] = brickWall(0xFF6A4A44, 0xFF2A2020, 6);
     addBlood(walls[WT_BLOOD], 6);
-    walls[6] = walls[WT_BRICK];
-    walls[7] = walls[WT_BRICK];
+    walls[WT_WORN] = brickWall(0xFF746A60, 0xFF3E3834, 7, 16, 8);
+    addCracks(walls[WT_WORN], 71, 9, 0.52f);
+    addDamp(walls[WT_WORN], 72, 0.7f);
+    walls[WT_SEEP] = caveWall(0xFF586258, 8);
+    addDamp(walls[WT_SEEP], 81, 1.3f);
+    addMoss(walls[WT_SEEP], 82);
     door = doorTex(false);
     doorLocked = doorTex(true);
     {
@@ -1359,14 +1514,17 @@ void Assets::build() {
     floors[FT_WOOD] = plankFloor(0xFF7A5434, 14);
     floors[FT_GRASS] = grassFloor(17);
     floors[FT_COBBLE] = cobbleFloor(18);
-    for (int i = 6; i < 8; i++) floors[i] = floors[FT_STONE];
+    floors[FT_DUST] = dustFloor(19);
+    floors[FT_CRACKED] = crackedFloor(20);
+    floors[FT_ASH] = ashFloor(27);
+    floors[FT_STAIN] = stainFloor(28);
     hazardFloors[Map::hazardIndex(T_POISON)] = poisonFloor(21);
     hazardFloors[Map::hazardIndex(T_SHARDS)] = shardsFloor(22);
     hazardFloors[Map::hazardIndex(T_GAS)] = gasFloor(23);
     hazardFloors[Map::hazardIndex(T_LAVA)] = lavaFloor(24);
     hazardFloors[Map::hazardIndex(T_FIRE)] = fireFloor(25);
     hazardFloors[Map::hazardIndex(T_ICE)] = iceFloor(26);
-    ceiling = darkBlocks(0xFF4A4848, 15);
+    ceiling = ceilingTex();
     ceilingCave = caveWall(0xFF4A4038, 16);
     stairsDown = stairsTex(true);
     stairsUp = stairsTex(false);
@@ -1432,9 +1590,11 @@ void Assets::build() {
 
 std::vector<std::pair<std::string, Texture*>> Assets::namedTextures() {
     std::vector<std::pair<std::string, Texture*>> v;
-    static const char* wallNames[WT_COUNT] = {"wall_brick", "wall_cave", "wall_moss", "wall_dark", "wall_wood", "wall_blood"};
+    static const char* wallNames[WT_COUNT] = {"wall_brick", "wall_cave", "wall_moss", "wall_dark", "wall_wood", "wall_blood",
+                                              "wall_worn", "wall_seep"};
     for (int i = 0; i < WT_COUNT; i++) v.push_back({wallNames[i], &walls[i]});
-    static const char* floorNames[FT_COUNT] = {"floor_stone", "floor_dirt", "floor_tiles", "floor_wood", "floor_grass", "floor_cobble"};
+    static const char* floorNames[FT_COUNT] = {"floor_stone", "floor_dirt", "floor_tiles", "floor_wood", "floor_grass", "floor_cobble",
+                                               "floor_dust", "floor_cracked", "floor_ash", "floor_stain"};
     for (int i = 0; i < FT_COUNT; i++) v.push_back({floorNames[i], &floors[i]});
     static const char* hazardNames[6] = {"floor_poison", "floor_shards", "floor_gas", "floor_lava", "floor_fire", "floor_ice"};
     for (int i = 0; i < 6; i++) v.push_back({hazardNames[i], &hazardFloors[i]});

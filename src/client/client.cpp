@@ -863,13 +863,19 @@ void Client::draw(Renderer& r) {
     int lr = me_.dead ? 0 : me_.lightRadius();
     if (lr > 0) {
         bool torch = !me_.equip[EQ_LIGHT].empty() && me_.equip[EQ_LIGHT].d().id == "torch" && me_.lightT <= 0;
-        lights.push_back({pos_, lr + 0.5f, torch ? flicker : 1.0f});
+        lights.push_back({pos_, lr + 0.5f, torch ? flicker : 1.0f, torch ? 0xFFFFD8B0u : 0xFFF0E8DCu});
     }
-    lights.push_back({pos_, 2.0f, 0.3f});  // you can always just about see your surroundings
+    lights.push_back({pos_, 2.0f, 0.3f, 0xFFC8D8FFu});  // faint cool light: you can just see
     for (auto& [id, e] : ents_) {
-        if (e.s.type == ET_PLAYER && e.s.extra > 0) lights.push_back({e.rpos, e.s.extra / 10.0f + 0.5f, flicker});
-        if (e.s.type == ET_PROJECTILE && e.s.def != 0xFFFF) lights.push_back({e.rpos, 2.5f, 0.8f});
-        if (e.s.type == ET_EFFECT) lights.push_back({e.rpos, e.s.extra / 10.0f + 2.5f, 1.2f * (1.0f - e.s.hp / 255.0f)});
+        if (e.s.type == ET_PLAYER && e.s.extra > 0) lights.push_back({e.rpos, e.s.extra / 10.0f + 0.5f, flicker, 0xFFFFD8B0u});
+        if (e.s.type == ET_PROJECTILE && e.s.def != 0xFFFF) {
+            uint32_t col = (size_t)e.s.def < gData.spells.size() ? gData.spells[e.s.def].color : 0xFFFFFFFFu;
+            lights.push_back({e.rpos, 2.5f, 0.8f, col});
+        }
+        if (e.s.type == ET_EFFECT) {
+            uint32_t col = (size_t)e.s.def < gData.spells.size() ? gData.spells[e.s.def].color : 0xFFFFFFFFu;
+            lights.push_back({e.rpos, e.s.extra / 10.0f + 2.5f, 1.2f * (1.0f - e.s.hp / 255.0f), col});
+        }
     }
     // A lever is a clear landmark: give it a faint shine so it is never lost in the dark.
     {
@@ -877,7 +883,7 @@ void Client::draw(Renderer& r) {
         for (int y = py - 9; y <= py + 9; y++)
             for (int x = px - 9; x <= px + 9; x++)
                 if (map_.inside(x, y) && map_.at(x, y) == T_LEVER)
-                    lights.push_back({Vec2(x + 0.5f, y + 0.5f), 2.8f, 0.5f});
+                    lights.push_back({Vec2(x + 0.5f, y + 0.5f), 2.8f, 0.5f, 0xFFFFE0B0u});
     }
     r.setupLights(map_, lights);
 
@@ -960,6 +966,30 @@ void Client::draw(Renderer& r) {
             }
         }
         sprites.push_back(s);
+    }
+
+    // Town: a sign beside each shop door. The approach tile is found from the map, so this
+    // works for buildings on any side without adding tiles to the map format.
+    if (map_.depth == 0) {
+        for (int y = 1; y < map_.h - 1; y++)
+            for (int x = 1; x < map_.w - 1; x++) {
+                if (map_.at(x, y) != T_SHOP) continue;
+                int idx = map_.floorTex[y * map_.w + x] & 7;
+                if (idx >= (int)gData.stores.size()) continue;
+                int ax = x, ay = y;
+                if (map_.at(x, y + 1) == T_FLOOR) ay = y + 1;
+                else if (map_.at(x, y - 1) == T_FLOOR) ay = y - 1;
+                else if (map_.at(x + 1, y) == T_FLOOR) ax = x + 1;
+                else if (map_.at(x - 1, y) == T_FLOOR) ax = x - 1;
+                else continue;
+                SpriteDraw s;
+                s.tex = shopSign(r, idx);
+                s.pos = {ax + 0.5f, ay + 0.5f};
+                s.height = 0.46f;
+                s.zoff = 0.38f;
+                s.fullbright = true;
+                sprites.push_back(s);
+            }
     }
 
     // Death animations: the frames at 10 per second, then the last one lies there and fades.
@@ -1097,6 +1127,28 @@ const Texture* Client::mathLabel(Renderer& r, const mathmode::Question& q) {
         r.drawTextTexture(t, lines[i], pad, pad + (int)i * lineH, scale, q.boss ? 0xFFFFC0B0u : UI_HI);
     t.top = 0;
     return &mathLabels_.emplace(q.text, std::move(t)).first->second;
+}
+
+// Town shops get a standing sign next to their door, visible in both renderers as a sprite.
+const Texture* Client::shopSign(Renderer& r, int idx) {
+    if (idx < 0 || idx >= (int)gData.stores.size()) idx = 0;
+    if (shopSignsReady_[idx]) return &shopSigns_[idx];
+    const StoreDef& st = gData.stores[idx];
+    const int scale = 2;
+    int w = std::max(r.textW(st.name, scale), r.textW(st.owner)) + 12;
+    int h = 36;
+    Texture t(w, h, 0);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            bool edge = x < 2 || y < 2 || x >= w - 2 || y >= h - 2;
+            t.set(x, y, edge ? 0xFF2A1A0C : (((x / 4 + y / 4) & 1) ? 0xFF5A3A18 : 0xFF4A2E12));
+        }
+    r.drawTextTexture(t, st.name, 6, 5, scale, UI_HI);
+    r.drawTextTexture(t, st.owner, 6, 23, 1, 0xFFD8C8A8);
+    t.top = 0;
+    shopSigns_[idx] = std::move(t);
+    shopSignsReady_[idx] = true;
+    return &shopSigns_[idx];
 }
 
 void Client::openMath(uint32_t monsterId) {

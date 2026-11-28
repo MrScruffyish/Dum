@@ -8,6 +8,8 @@
 #include "client/textures.h"
 #include "game/map.h"
 
+struct LightValue { float r = 1, g = 1, b = 1; };
+
 struct SpriteDraw {
     const Texture* tex = nullptr;
     Vec2 pos;
@@ -24,12 +26,16 @@ struct SpriteDraw {
     bool visible = false;
     uint32_t ent = 0;
     float light = 1.0f;       // filled in: brightness at its position (GPU renderer)
+    // Filled in for both renderers: light colour and a small left/right shading bias.
+    LightValue lightColor;
+    float sideShade = 0.0f;
 };
 
 struct LightSource {
     Vec2 pos;
     float radius = 4;
     float intensity = 1;
+    uint32_t color = 0xFFFFFFFF;   // RGB tint of this light (white = neutral)
 };
 
 // What the GPU renderer needs to draw a frame of the world (filled in by drawWorld in GPU mode).
@@ -79,12 +85,14 @@ public:
 
     // ---- world ----
     void setupLights(const Map& m, const std::vector<LightSource>& lights);
-    float lightAt(Vec2 p, int tile) const;
+    float lightAt(Vec2 p, int tile) const;              // scalar, for hints and held items
+    LightValue lightColorAt(Vec2 p, int tile) const;    // coloured, for the 3D picture
     float tileLight(int tile) const { return tile >= 0 && tile < (int)tileLight_.size() ? tileLight_[tile] : 0; }
     // Lighting as set up for this frame (the GPU renderer does the same sums per pixel).
     struct LightInfo { LightSource s; float invR2; std::vector<uint8_t> vis; };
     const std::vector<float>& ambient() const { return ambient_; }
     const std::vector<LightInfo>& lights() const { return lights_; }
+    float fogDensity() const { return fog_; }   // 0 in town daylight, 1 in the dungeon
     // Renders the 3D view. Marks tiles the player can see in map.flags (F_SEEN).
     void drawWorld(Map& m, const Assets& a, Vec2 cam, float angle, float horizon, std::vector<SpriteDraw>& sprites);
     // Project a world point; returns false if behind the camera.
@@ -111,9 +119,11 @@ private:
     std::vector<uint32_t> uiFb_;
     std::vector<LightInfo> lights_;
     std::vector<float> ambient_, tileLight_;
+    float fog_ = 0.0f;
     int mapW_ = 0, mapH_ = 0;
     Vec2 cam_, dir_, plane_;
     float horizon_ = 0;
     void drawSprites(std::vector<SpriteDraw>& sprites);
     void spriteVisibility(std::vector<SpriteDraw>& sprites);   // GPU mode: boxes and light only
+    void shadeSprite(SpriteDraw& s) const;                     // light colour + side bias
 };

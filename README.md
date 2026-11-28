@@ -101,6 +101,11 @@ Under **Options**:
 - **Animation: on or off.** On: monsters walk, flap their wings, slither or wobble, and fall
   over when killed. Other players walk too. Off: still pictures, as in the classic look. You
   can draw your own animation frames, see [docs/ART_AND_SOUND.md](docs/ART_AND_SOUND.md).
+- **Dungeon atmosphere.** Walls and floors have quieter, more varied stonework, with faint
+  dust, cracks, ash and old stains set into the ground rather than raised like items. Distance
+  fog, corner darkening and soft contact shading give depth; torchlight is warm, ambient light
+  is cool, and spells tint what they touch. Sprites are shaded slightly towards the light.
+  The CPU and GPU renderers use the same lighting maths, so they show the same picture.
 - **Window size** sets the window to 960x540 up to 2560x1440. You can also drag the window's
   edges, and Dum remembers the size. F11 switches to fullscreen.
 
@@ -148,9 +153,9 @@ A dedicated server runs it with `--campaign abyss`.
 
 ## The town, recall and collapsed levels
 
-- Every adventure starts in **town** (level 0): an open square with five shops (General Store,
-  Armoury, Weaponsmith, Alchemist, Magic Shop) and the stairs down. Walk into a shop door or
-  press E to trade. Shops sell for the item's value and buy for half (quest treasures: full
+- Every adventure starts in **town** (level 0): a compact open square with five shops (General
+  Store, Armoury, Weaponsmith, Alchemist, Magic Shop), a sign beside each door, and the stairs
+  down. Walk into a shop door or press E to trade. Shops sell for the item's value and buy for half (quest treasures: full
   value). They keep a few expensive, shop-only masterworks as a long-term goal for your gold —
   an everburning lantern, fine gloves, a warding mantle, a magic ring. What each shop sells and
   buys is in `data/stores.txt`.

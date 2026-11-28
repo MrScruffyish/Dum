@@ -158,6 +158,9 @@ private:
     std::string mathBuf_;
     std::unordered_map<std::string, Texture> mathLabels_;
     const Texture* mathLabel(Renderer& r, const mathmode::Question& q);
+    Texture shopSigns_[8];
+    bool shopSignsReady_[8] = {};
+    const Texture* shopSign(Renderer& r, int idx);
     void openMath(uint32_t monsterId);
     void cancelMath();
     void submitMath();

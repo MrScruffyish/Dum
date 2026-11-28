@@ -15,6 +15,15 @@ const ThemeDef kThemes[THEME_COUNT] = {
     {WT_BLOOD, WT_DARK,  FT_TILES, FT_STONE},   // TEMPLE
     {WT_DARK,  WT_BRICK, FT_TILES, FT_STONE},   // CRYPT
 };
+
+// Stable per-tile choice for quiet scenery variants. This is not part of the RNG stream, so
+// adding accents never changes level layout, monsters or loot for an existing seed.
+uint32_t tileHash(int x, int y, uint32_t seed) {
+    uint32_t h = (uint32_t)x * 73856093u ^ (uint32_t)y * 19349663u ^ seed * 83492791u;
+    h ^= h >> 16; h *= 0x7feb352du;
+    h ^= h >> 15; h *= 0x846ca68bu;
+    return h ^ (h >> 16);
+}
 }  // namespace
 
 const char* levelThemeName(int theme) {
@@ -149,7 +158,7 @@ struct Gen {
         if (x < 1 || y < 1 || x >= m.w - 1 || y >= m.h - 1) return;
         m.set(x, y, T_FLOOR);
         m.flags[y * m.w + x] |= extraFlags;
-        m.floorTex[y * m.w + x] = ftex;
+        m.floorTex[y * m.w + x] = accentFloor(ftex, x, y);
         if (room >= 0) roomId[y * m.w + x] = room;
     }
 
@@ -161,6 +170,22 @@ struct Gen {
     uint8_t themeFloor() {
         const ThemeDef& t = kThemes[theme];
         return rng.chance(80) ? t.floor : t.floor2;
+    }
+
+    // Quiet, deterministic scenery variants. They are still ordinary wall/floor art: no tile
+    // changes, no pickup silhouettes, and nothing that suggests a hidden door or an item.
+    uint8_t accentWall(uint8_t base, int x, int y) const {
+        if (base == WT_WOOD || base >= WT_COUNT) return base;
+        uint32_t r = tileHash(x, y, m.seed ^ 0x51D0u) % 100;
+        if (base == WT_CAVE) return r < 7 ? (uint8_t)WT_SEEP : base;
+        return r < 6 ? (uint8_t)WT_WORN : (r < 10 ? (uint8_t)WT_SEEP : base);
+    }
+
+    uint8_t accentFloor(uint8_t base, int x, int y) const {
+        if (base == FT_WOOD || base == FT_GRASS || base == FT_ASH || base == FT_STAIN || base >= FT_COUNT) return base;
+        uint32_t r = tileHash(x, y, m.seed ^ 0xA17Cu) % 100;
+        if (base == FT_DIRT) return r < 5 ? (uint8_t)FT_DUST : base;
+        return r < 5 ? (uint8_t)FT_CRACKED : (r < 9 ? (uint8_t)FT_DUST : base);
     }
 
     bool placeRoom() {
@@ -260,7 +285,7 @@ struct Gen {
         // Theme the walls around this room.
         for (int j = y - 1; j <= y + h; j++)
             for (int i = x - 1; i <= x + w; i++)
-                if (m.inside(i, j)) m.wallTex[j * m.w + i] = wt;
+                if (m.inside(i, j)) m.wallTex[j * m.w + i] = accentWall(wt, i, j);
         m.rooms.push_back(r);
         return true;
     }
@@ -475,6 +500,21 @@ struct Gen {
         }
     }
 
+    // Faint ground detail: ash and old stains. These only change the floor picture. The tile,
+    // its collision, its hints and its save bytes are otherwise untouched, so nothing here can
+    // be mistaken for an item or a door, or picked up.
+    void placeScenery() {
+        if (depth <= 0) return;
+        for (int y = 1; y < m.h - 1; y++)
+            for (int x = 1; x < m.w - 1; x++) {
+                int idx = y * m.w + x;
+                if (m.at(x, y) != T_FLOOR || Map::tileHazard(m.at(x, y)) || (m.flags[idx] & F_OUTDOOR)) continue;
+                uint32_t r = tileHash(x, y, m.seed ^ 0x5C3Eu) % 1000;
+                if (r < 7) m.floorTex[idx] = FT_ASH;         // a few cold ashes
+                else if (r < 11) m.floorTex[idx] = FT_STAIN; // fewer old, diffuse stains
+            }
+    }
+
     void placeRubble() {
         for (int y = 1; y < m.h - 1; y++)
             for (int x = 1; x < m.w - 1; x++)
@@ -570,12 +610,13 @@ struct Gen {
                 case ROOM_LIBRARY: ft = FT_WOOD; break;
                 case ROOM_ARMORY:
                 case ROOM_TREASURY: ft = FT_TILES; break;
+                case ROOM_CRYPT: ft = FT_DUST; break;   // dusty ground with faint, muted flecks
                 default: break;
             }
             const Room& rr = m.rooms[r];
             for (int y = rr.y; y < rr.y + rr.h; y++)
                 for (int x = rr.x; x < rr.x + rr.w; x++)
-                    if (roomId[y * m.w + x] == r) m.floorTex[y * m.w + x] = ft;
+                    if (roomId[y * m.w + x] == r) m.floorTex[y * m.w + x] = accentFloor(ft, x, y);
         }
     }
 
@@ -596,7 +637,7 @@ struct Gen {
                     m.set(x, y, T_WALL);
                     // Corridors follow the level's theme.
                     if (!(m.flag(x, y) & F_ROOM) && rng.chance(60))
-                        m.wallTex[y * m.w + x] = themeWall();
+                        m.wallTex[y * m.w + x] = accentWall(themeWall(), x, y);
                 }
             }
     }
@@ -681,6 +722,7 @@ struct Gen {
         placeVaults();
         placeLeverVault();
         placeTrapdoors();
+        placeScenery();
         return true;
     }
 };
@@ -690,7 +732,7 @@ struct Gen {
 // The town: an open-air walled square with shops around a central staircase.
 void generateTown(Map& m, uint32_t seed) {
     Rng rng(seed ^ 0x70E4u);
-    m.resize(48, 36);
+    m.resize(36, 28);
     m.depth = 0;
     m.theme = THEME_STONE;
     m.seed = seed;
@@ -707,13 +749,13 @@ void generateTown(Map& m, uint32_t seed) {
     // Cobbled square in the middle.
     for (int y = 1; y < m.h - 1; y++)
         for (int x = 1; x < m.w - 1; x++) {
-            float dx = (x + 0.5f - cx) / 9.0f, dy = (y + 0.5f - cy) / 6.0f;
+            float dx = (x + 0.5f - cx) / 7.0f, dy = (y + 0.5f - cy) / 4.5f;
             if (dx * dx + dy * dy <= 1.0f) m.floorTex[y * m.w + x] = FT_COBBLE;
         }
-    // Shops: three along the top, up to five along the bottom.
+    // Shops: three along the top, two along the bottom; the rest line the sides when used.
     struct Slot { int x, y; bool top; };
-    const Slot slots[8] = {{5, 4, true}, {20, 4, true}, {35, 4, true}, {11, 26, false}, {29, 26, false},
-                           {3, 15, true}, {38, 15, true}, {20, 28, false}};
+    const Slot slots[8] = {{3, 3, true}, {14, 3, true}, {25, 3, true}, {8, 20, false}, {21, 20, false},
+                           {2, 11, true}, {27, 11, true}, {1, 19, true}};
     int stores = std::min(8, gTownStores);
     for (int k = 0; k < stores; k++) {
         const Slot& sl = slots[k];
@@ -737,7 +779,7 @@ void generateTown(Map& m, uint32_t seed) {
         }
     }
     // A few trees (pillars of moss-covered stone) on the grass.
-    for (int t = 0; t < 10; t++) {
+    for (int t = 0; t < 6; t++) {
         int x = rng.range(2, m.w - 3), y = rng.range(2, m.h - 3);
         bool ok = m.at(x, y) == T_FLOOR && m.floorTex[y * m.w + x] == FT_GRASS;
         for (int dy = -1; dy <= 1 && ok; dy++)
@@ -748,7 +790,7 @@ void generateTown(Map& m, uint32_t seed) {
     m.set(cx, cy, T_STAIRS_DOWN);
     m.downX = cx; m.downY = cy;
     m.startX = cx; m.startY = cy + 2;
-    m.rooms.push_back(Room{cx - 8, cy - 5, 16, 10, true});
+    m.rooms.push_back(Room{cx - 6, cy - 4, 12, 8, true});
 }
 
 int gTownStores = 5;

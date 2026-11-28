@@ -41,7 +41,7 @@ struct Assets {
     Texture walls[8];
     Texture door, doorLocked, rubble, leverWall;
     Texture keyDoors[4];   // doors with a red / blue / green / yellow lock (KeyColor)
-    Texture floors[8];
+    Texture floors[10];   // FT_* in game/map.h; 6 themes + dust, cracked, ash, stain
     Texture hazardFloors[6];   // T_POISON, T_SHARDS, T_GAS, T_LAVA, T_FIRE, T_ICE (Map::hazardIndex)
     Texture shopDoors[8];
     Texture ceiling, ceilingCave, stairsDown, stairsUp, stairsUpCeil, trapdoor;

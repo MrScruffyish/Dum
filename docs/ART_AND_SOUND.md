@@ -50,8 +50,8 @@ follow the rules in the last column.
 
 | Name | Generated size | What it is | Rules |
 |------|---------------|------------|-------|
-| `wall_brick`, `wall_cave`, `wall_moss`, `wall_dark`, `wall_wood`, `wall_blood` | 64x64 | wall textures (the dungeon picks a theme per room/depth) | power of two (32, 64, 128, 256...), tiles seamlessly |
-| `floor_stone`, `floor_dirt`, `floor_tiles`, `floor_wood`, `floor_grass`, `floor_cobble` | 64x64 | floor textures | power of two, seamless |
+| `wall_brick`, `wall_cave`, `wall_moss`, `wall_dark`, `wall_wood`, `wall_blood`, `wall_worn`, `wall_seep` | 64x64 | wall textures (the dungeon picks a theme per room/depth; `worn`/`seep` are quiet accents) | power of two (32, 64, 128, 256...), tiles seamlessly |
+| `floor_stone`, `floor_dirt`, `floor_tiles`, `floor_wood`, `floor_grass`, `floor_cobble`, `floor_dust`, `floor_cracked`, `floor_ash`, `floor_stain` | 64x64 | floor textures (`dust`/`cracked`/`ash`/`stain` are quiet scenery accents, not objects, doors or pick-ups) | power of two, seamless |
 | `floor_poison`, `floor_shards`, `floor_gas`, `floor_lava`, `floor_fire`, `floor_ice` | 64x64 | the six static floor hazards (make each one unmistakable) | power of two, seamless |
 | `trapdoor` | 64x64 | a closed trapdoor hatch in the floor (clearly a way down) | power of two, seamless |
 | `ceiling`, `ceiling_cave` | 64x64 | ceilings (cave ceiling above dirt floors) | power of two, seamless |
@@ -78,6 +78,11 @@ picture names): `[monster goblin]` → `monster_goblin.png`,
 `[item potion_heal]` → `item_potion_heal.png`, `[class wizard]` → `player_wizard.png`.
 New monsters and items you add to the data files get generated art automatically, and you
 can override it the same way. How to add them: [MODDING.md](MODDING.md).
+
+Scenery accents (`wall_worn`, `wall_seep`, `floor_dust`, `floor_cracked`, `floor_ash`,
+`floor_stain`) must stay part of the surface: low contrast, soft irregular edges, and no
+outline or shape that looks like an item, a hatch, or a secret door. Hazards, stairs and
+doors are meant to be obvious; grime and old spills are meant to be overlooked.
 
 ## Drawing your own monster, step by step
 
@@ -150,8 +155,9 @@ not speed.
 - **Bats and wraiths** (sprite `bat` / `ghost`) float above the floor. Wraiths are drawn
   with a checkerboard see-through effect automatically.
 - **Light:** paint everything **as if in bright daylight**. The game darkens pictures by
-  distance and torch light, and flashes monsters red when hit. Spell pictures are the
-  exception: they glow and are never darkened.
+  distance and coloured torch/magic light, adds a slight shadow on the side away from the
+  light, and flashes monsters red when hit. Spell pictures are the exception: they glow and
+  are never darkened.
 - **Bosses** get a crown added to the generated picture. Your own picture is used as-is.
 - **Exported frames:** `--export-art --anim` also writes the generated walk and death frames.
   If you put those in `data/gfx/` and then change only the standing picture, the old frames

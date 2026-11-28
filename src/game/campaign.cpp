@@ -44,13 +44,13 @@ std::vector<std::string> filesIn(const std::string& dir) {
 bool yes(const std::string& v) { return v == "yes" || v == "1" || v == "true"; }
 
 int wallTheme(const std::string& v) {
-    static const char* n[WT_COUNT] = {"brick", "cave", "moss", "dark", "wood", "blood"};
+    static const char* n[WT_COUNT] = {"brick", "cave", "moss", "dark", "wood", "blood", "worn", "seep"};
     for (int i = 0; i < WT_COUNT; i++)
         if (v == n[i]) return i;
     return -1;
 }
 int floorTheme(const std::string& v) {
-    static const char* n[FT_COUNT] = {"stone", "dirt", "tiles", "wood", "grass", "cobble"};
+    static const char* n[FT_COUNT] = {"stone", "dirt", "tiles", "wood", "grass", "cobble", "dust", "cracked", "ash", "stain"};
     for (int i = 0; i < FT_COUNT; i++)
         if (v == n[i]) return i;
     return -1;
@@ -104,11 +104,11 @@ bool loadHandMaps(const std::string& dir, std::vector<HandMap>& out, std::string
             else if (k == "monsters") cur->randomMonsters = yes(v);
             else if (k == "wall") {
                 int w = wallTheme(v);
-                if (w < 0) { err = where() + "unknown wall theme '" + v + "' (brick cave moss dark wood blood)"; return false; }
+                if (w < 0) { err = where() + "unknown wall theme '" + v + "' (brick cave moss dark wood blood worn seep)"; return false; }
                 cur->wallTex = (uint8_t)w;
             } else if (k == "floor") {
                 int fl = floorTheme(v);
-                if (fl < 0) { err = where() + "unknown floor theme '" + v + "' (stone dirt tiles wood grass cobble)"; return false; }
+                if (fl < 0) { err = where() + "unknown floor theme '" + v + "' (stone dirt tiles wood grass cobble dust cracked ash stain)"; return false; }
                 cur->floorTex = (uint8_t)fl;
             } else if (k.rfind("place", 0) == 0) {
                 // place X = monster <id> [awake] | item <id>

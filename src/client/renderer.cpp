@@ -41,6 +41,14 @@ inline uint32_t shadePx(uint32_t c, int l) {
     if (b > 255) b = 255;
     return 0xFF000000u | (r << 16) | (g << 8) | b;
 }
+inline float maxLight(const LightValue& l) { return std::max(l.r, std::max(l.g, l.b)); }
+inline uint32_t shadePxRGB(uint32_t c, const LightValue& l, int extra = 256) {
+    auto one = [&](float f, int shift) {
+        return clampi((int)(((c >> shift) & 255) * f * extra / 256), 0, 255);
+    };
+    uint32_t r = one(l.r, 16), g = one(l.g, 8), b = one(l.b, 0);
+    return 0xFF000000u | (r << 16) | (g << 8) | b;
+}
 inline uint32_t addPx(uint32_t a, uint32_t b) {
     uint32_t r = std::min(255u, ((a >> 16) & 255) + ((b >> 16) & 255));
     uint32_t g = std::min(255u, ((a >> 8) & 255) + ((b >> 8) & 255));
@@ -51,6 +59,23 @@ inline uint32_t blendPx(uint32_t d, uint32_t s, int a) {
     uint32_t rb = (((s & 0xFF00FF) * a + (d & 0xFF00FF) * (256 - a)) >> 8) & 0xFF00FF;
     uint32_t g = (((s & 0x00FF00) * a + (d & 0x00FF00) * (256 - a)) >> 8) & 0x00FF00;
     return 0xFF000000u | rb | g;
+}
+
+// These four helpers are mirrored exactly in the OpenGL shaders. Keeping the maths identical
+// is what makes CPU and GPU screenshots match.
+constexpr uint32_t FOG_COL = 0xFF090C10;   // dark blue-grey atmosphere
+float fogAt(float d) { return clampf((d - 3.0f) / 22.0f, 0.0f, 0.72f); }
+float vignetteAt(int x, int y, int w, int h) {
+    float nx = (x + 0.5f) * 2.0f / w - 1.0f, ny = (y + 0.5f) * 2.0f / h - 1.0f;
+    return 1.0f - 0.28f * clampf(nx * nx * 0.75f + ny * ny, 0.0f, 1.0f);
+}
+float floorAO(float u, float v) {
+    float edge = std::min(std::min(u, 1.0f - u), std::min(v, 1.0f - v));
+    return 0.9f + 0.1f * clampf(edge / 0.12f, 0.0f, 1.0f);
+}
+float wallAO(float v) {
+    return 1.0f - 0.18f * clampf((v - 0.78f) / 0.22f, 0.0f, 1.0f)
+               - 0.05f * (1.0f - clampf(v / 0.08f, 0.0f, 1.0f));
 }
 
 // Straight-alpha "over" blend for the transparent UI layer.
@@ -154,6 +179,7 @@ std::vector<uint32_t> Renderer::composite() const {
 void Renderer::setupLights(const Map& m, const std::vector<LightSource>& lights) {
     mapW_ = m.w;
     mapH_ = m.h;
+    fog_ = m.depth > 0 ? 1.0f : 0.0f;   // town is open daylight; dungeons get atmosphere
     ambient_.assign(m.w * m.h, 0.0f);
     for (int i = 0; i < m.w * m.h; i++)
         if (m.flags[i] & F_OUTDOOR) ambient_[i] = 1.0f;   // daylight
@@ -188,9 +214,27 @@ float Renderer::lightAt(Vec2 p, int tile) const {
         if (!li.vis[tile]) continue;
         float dx = p.x - li.s.pos.x, dy = p.y - li.s.pos.y;
         float f = 1.0f - (dx * dx + dy * dy) * li.invR2;
-        if (f > 0) l += f * li.s.intensity;
+        if (f > 0) l += f * f * (3.0f - 2.0f * f) * li.s.intensity;  // soft edge
     }
     return l > 1.4f ? 1.4f : l;
+}
+
+LightValue Renderer::lightColorAt(Vec2 p, int tile) const {
+    if (tile < 0 || tile >= (int)ambient_.size()) return {};
+    float a = ambient_[tile];
+    LightValue v{a, a, a};
+    for (auto& li : lights_) {
+        if (!li.vis[tile]) continue;
+        float dx = p.x - li.s.pos.x, dy = p.y - li.s.pos.y;
+        float f = 1.0f - (dx * dx + dy * dy) * li.invR2;
+        if (f <= 0) continue;
+        float k = f * f * (3.0f - 2.0f * f) * li.s.intensity;
+        v.r += k * ((li.s.color >> 16) & 255) / 255.0f;
+        v.g += k * ((li.s.color >> 8) & 255) / 255.0f;
+        v.b += k * (li.s.color & 255) / 255.0f;
+    }
+    v.r = std::min(1.4f, v.r); v.g = std::min(1.4f, v.g); v.b = std::min(1.4f, v.b);
+    return v;
 }
 
 // ---------------------------------------------------------------- world ---
@@ -237,30 +281,38 @@ void Renderer::drawWorld(Map& m, const Assets& a, Vec2 cam, float angle, float h
                 int cx = (int)std::floor(fx), cy = (int)std::floor(fy);
                 if (!m.inside(cx, cy)) { row[x] = 0xFF000000; continue; }
                 int idx = cy * m.w + cx;
-                float l = lightAt(Vec2(fx, fy), idx);
-                if (l < 0.01f) { row[x] = 0xFF000000; continue; }
+                LightValue lv = lightColorAt(Vec2(fx, fy), idx);
+                float ao = floorAO(fx - cx, fy - cy);
+                lv.r *= ao; lv.g *= ao; lv.b *= ao;
+                if (maxLight(lv) < 0.01f) { row[x] = 0xFF000000; continue; }
+                float vig = vignetteAt(x, y, W, H);
+                float fogA = fogAt(rowDist) * fog_;
                 const Texture* t;
                 uint8_t tile = m.tiles[idx];
                 bool hazard = Map::tileHazard(tile);
                 if (isFloor) {
                     if (hazard) {
                         t = &a.hazardFloors[Map::hazardIndex(tile)];
-                        l = std::min(1.4f, l * 1.2f);   // make danger stand out
+                        lv.r = std::min(1.4f, lv.r * 1.2f);   // make danger stand out
+                        lv.g = std::min(1.4f, lv.g * 1.2f);
+                        lv.b = std::min(1.4f, lv.b * 1.2f);
                     } else {
                         t = tile == T_STAIRS_DOWN ? &a.stairsDown : tile == T_STAIRS_UP ? &a.stairsUp
-                            : tile == T_TRAPDOOR ? &a.trapdoor : &a.floors[m.floorTex[idx] & 7];
+                            : tile == T_TRAPDOOR ? &a.trapdoor : &a.floors[m.floorTex[idx] & 15];
                     }
                 } else if (m.flags[idx] & F_OUTDOOR) {
                     // Open sky: a vertical gradient, lighter toward the horizon.
                     float k = clampf((horizon - y) / (H * 0.5f), 0.0f, 1.0f);
-                    row[x] = colMix(0xFF9AB8D8, 0xFF2A4A8A, k);
+                    row[x] = shadePx(colMix(0xFF9AB8D8, 0xFF2A4A8A, k), (int)(vig * 256));
                     continue;
                 } else {
                     t = tile == T_STAIRS_UP ? &a.stairsUpCeil : (m.floorTex[idx] == FT_DIRT ? &a.ceilingCave : &a.ceiling);
-                    l *= 0.8f;
+                    lv.r *= 0.8f; lv.g *= 0.8f; lv.b *= 0.8f;
                 }
                 int tx = (int)((fx - cx) * t->w), ty = (int)((fy - cy) * t->h);
-                row[x] = shadePx(t->get(tx, ty), (int)(l * 256));
+                uint32_t c = shadePxRGB(t->get(tx, ty), lv);
+                if (fogA > 0.001f) c = blendPx(c, FOG_COL, (int)(fogA * 256));
+                row[x] = shadePx(c, (int)(vig * 256));
             }
         }
     };
@@ -313,10 +365,12 @@ void Renderer::drawWorld(Map& m, const Assets& a, Vec2 cam, float angle, float h
         if ((side == 0 && rd.x > 0) || (side == 1 && rd.y < 0)) texX = t->w - texX - 1;
         Vec2 hp = cam + rd * perp;
         int lightTile = m.inside(px, py) ? py * m.w + px : idx;
-        float l = lightAt(hp, lightTile) * (side == 1 ? 0.78f : 1.0f);
-        if (l > 0.06f) m.flags[idx] |= F_SEEN;
+        LightValue lv = lightColorAt(hp, lightTile);
+        float sideLight = side == 1 ? 0.78f : 1.0f;
+        lv.r *= sideLight; lv.g *= sideLight; lv.b *= sideLight;
+        if (maxLight(lv) > 0.06f) m.flags[idx] |= F_SEEN;
         if (gpu_) continue;   // the GPU draws the wall; we only needed the depth and what was seen
-        int li = (int)(l * 256);
+        int li = (int)(maxLight(lv) * 256);
         float lineH = H / perp;
         float top = horizon - lineH / 2;
         int y0 = std::max(0, (int)std::ceil(top)), y1 = std::min(H, (int)std::ceil(top + lineH));
@@ -326,11 +380,52 @@ void Renderer::drawWorld(Map& m, const Assets& a, Vec2 cam, float angle, float h
             for (int y = y0; y < y1; y++) fb[y * W + x] = 0xFF000000;
             continue;
         }
-        for (int y = y0; y < y1; y++, texPos += texStep) fb[y * W + x] = shadePx(t->get(texX, (int)texPos), li);
+        float fogA = fogAt(perp) * fog_;
+        for (int y = y0; y < y1; y++, texPos += texStep) {
+            float v = clampf(texPos / t->h, 0.0f, 1.0f);
+            uint32_t c = shadePxRGB(t->get(texX, (int)texPos), lv, (int)(wallAO(v) * 256));
+            if (fogA > 0.001f) c = blendPx(c, FOG_COL, (int)(fogA * 256));
+            fb[y * W + x] = shadePx(c, (int)(vignetteAt(x, y, W, H) * 256));
+        }
     }
 
     if (gpu_) spriteVisibility(sprites);
     else drawSprites(sprites);
+}
+
+void Renderer::shadeSprite(SpriteDraw& s) const {
+    s.lightColor = {1.0f, 1.0f, 1.0f};
+    s.sideShade = 0.0f;
+    if (s.fullbright) {
+        s.light = s.brightness;
+        s.lightColor = {s.brightness, s.brightness, s.brightness};
+        return;
+    }
+    int tx = (int)s.pos.x, ty = (int)s.pos.y;
+    int tile = (ty >= 0 && ty < mapH_ && tx >= 0 && tx < mapW_) ? ty * mapW_ + tx : -1;
+    LightValue raw = lightColorAt(s.pos, tile);
+    s.light = maxLight(raw) * s.brightness;
+    s.lightColor = {raw.r * s.brightness, raw.g * s.brightness, raw.b * s.brightness};
+    if (s.additive) return;   // magic glows, but it has no lit side
+    // Bias the lit side of a sprite towards the brightest nearby light. It is only a few
+    // percent, and both renderers use the same per-sprite value so the picture stays identical.
+    Vec2 sum;
+    float weight = 0.0f;
+    for (auto& li : lights_) {
+        if (tile < 0 || tile >= (int)li.vis.size() || !li.vis[tile]) continue;
+        float dx = s.pos.x - li.s.pos.x, dy = s.pos.y - li.s.pos.y;
+        float f = 1.0f - (dx * dx + dy * dy) * li.invR2;
+        if (f <= 0) continue;
+        float k = f * f * (3.0f - 2.0f * f) * li.s.intensity;
+        sum.x += (li.s.pos.x - s.pos.x) * k;
+        sum.y += (li.s.pos.y - s.pos.y) * k;
+        weight += k;
+    }
+    if (weight > 0.01f) {
+        Vec2 right = plane_ * (1.0f / std::max(1e-6f, plane_.len()));
+        float dx = (sum.x * right.x + sum.y * right.y) / weight;
+        s.sideShade = clampf(dx * 0.10f, -0.14f, 0.14f);
+    }
 }
 
 void Renderer::spriteVisibility(std::vector<SpriteDraw>& sprites) {
@@ -349,13 +444,8 @@ void Renderer::spriteVisibility(std::vector<SpriteDraw>& sprites) {
         int x0 = (int)(sx - sw / 2), x1 = (int)(sx + sw / 2);
         int y0 = (int)top, y1 = (int)bottom;
         if (x1 < 0 || x0 >= W || y1 < 0 || y0 >= H) continue;
-        float light = 1.0f;
-        if (!s.fullbright) {
-            int tx = (int)s.pos.x, ty = (int)s.pos.y;
-            light = lightAt(s.pos, (ty >= 0 && ty < mapH_ && tx >= 0 && tx < mapW_) ? ty * mapW_ + tx : -1);
-            if (light < 4 / 256.0f) continue;
-        }
-        s.light = light * s.brightness;
+        shadeSprite(s);
+        if (!s.fullbright && s.light < 4 / 256.0f) continue;
         bool any = false;
         for (int x = std::max(0, x0); x < std::min(W, x1) && !any; x++) any = depth < zbuf[x];
         if (!any) continue;
@@ -383,14 +473,10 @@ void Renderer::drawSprites(std::vector<SpriteDraw>& sprites) {
         int x0 = (int)(sx - sw / 2), x1 = (int)(sx + sw / 2);
         int y0 = (int)top, y1 = (int)bottom;
         if (x1 < 0 || x0 >= W || y1 < 0 || y0 >= H) continue;
-        int light = 256;
-        if (!s.fullbright) {
-            int tx = (int)s.pos.x, ty = (int)s.pos.y;
-            light = (int)(lightAt(s.pos, (ty >= 0 && ty < mapH_ && tx >= 0 && tx < mapW_) ? ty * mapW_ + tx : -1) * 256);
-            if (light < 4) continue;
-        }
-        light = (int)(light * s.brightness);
+        shadeSprite(s);
+        if (!s.fullbright && s.light < 4 / 256.0f) continue;
         int tintA = (int)(s.tintAmt * 256);
+        float fogA = (!s.fullbright && !s.additive) ? fogAt(depth) * fog_ : 0.0f;
         bool any = false;
         int texTop = s.tex->top;
         for (int x = std::max(0, x0); x < std::min(W, x1); x++) {
@@ -405,9 +491,14 @@ void Renderer::drawSprites(std::vector<SpriteDraw>& sprites) {
                 if (s.dither && ((x + y) & 1)) continue;
                 any = true;
                 uint32_t& d = fb[y * W + x];
-                if (s.additive) { d = addPx(d, shadePx(c, light)); continue; }
-                c = shadePx(c, light);
+                int vigLight = (int)(vignetteAt(x, y, W, H) * 256);
+                float u = (x - (sx - sw / 2)) / sw;
+                float side = 1.0f + s.sideShade * (2.0f * u - 1.0f);
+                LightValue lv{s.lightColor.r * side, s.lightColor.g * side, s.lightColor.b * side};
+                if (s.additive) { d = addPx(d, shadePxRGB(c, lv, vigLight)); continue; }
+                c = shadePxRGB(c, lv, vigLight);
                 if (tintA) c = blendPx(c, s.tint, tintA);
+                if (fogA > 0.001f) c = blendPx(c, FOG_COL, (int)(fogA * 256));
                 d = c;
             }
         }

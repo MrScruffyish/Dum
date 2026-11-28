@@ -147,5 +147,10 @@ void generateTown(Map& m, uint32_t seed);
 extern int gTownStores;   // number of shops in town (set from the data files)
 
 // Theme texture ids (kept in sync with the client's texture set).
-enum WallTexId : uint8_t { WT_BRICK = 0, WT_CAVE, WT_MOSS, WT_DARK, WT_WOOD, WT_BLOOD, WT_COUNT };
-enum FloorTexId : uint8_t { FT_STONE = 0, FT_DIRT, FT_TILES, FT_WOOD, FT_GRASS, FT_COBBLE, FT_COUNT };
+// Texture ids 0..9 (four bits each in saves). The extras are quiet scenery: worn/damp walls,
+// dusty/cracked floors, and faint ash/stain patches. None changes a tile's meaning.
+enum WallTexId : uint8_t { WT_BRICK = 0, WT_CAVE, WT_MOSS, WT_DARK, WT_WOOD, WT_BLOOD, WT_WORN, WT_SEEP, WT_COUNT };
+enum FloorTexId : uint8_t {
+    FT_STONE = 0, FT_DIRT, FT_TILES, FT_WOOD, FT_GRASS, FT_COBBLE, FT_DUST, FT_CRACKED,
+    FT_ASH, FT_STAIN, FT_COUNT
+};
