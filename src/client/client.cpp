@@ -34,6 +34,31 @@ void panel(Renderer& r, int x, int y, int w, int h, const std::string& title) {
         r.text(x + (w - r.textW(title)) / 2, y + 5, title, UI_HI);
     }
 }
+
+constexpr int INV_W = 480, INV_H = 316, INV_EQ_COL = 235;
+
+// Word-wrap into the fixed-width font's columns. Long item descriptions carry a lot of
+// bonuses and properties, so showing only one truncated line lost most of the useful text.
+std::vector<std::string> wrapText(const std::string& s, int cols, int maxLines) {
+    std::vector<std::string> lines;
+    size_t at = 0;
+    while (at < s.size() && (int)lines.size() < maxLines) {
+        size_t end = std::min(at + (size_t)cols, s.size());
+        if (end < s.size()) {
+            size_t sp = s.rfind(' ', end);
+            if (sp != std::string::npos && sp >= at + (size_t)cols / 2) end = sp;
+        }
+        lines.push_back(s.substr(at, end - at));
+        at = end;
+        while (at < s.size() && s[at] == ' ') at++;
+    }
+    if (at < s.size() && !lines.empty()) {
+        std::string& last = lines.back();
+        if ((int)last.size() > cols - 3) last.resize(cols - 3);
+        last += "...";
+    }
+    return lines;
+}
 }  // namespace
 
 Client::Client(std::shared_ptr<ClientNet> net, const std::string& name, int cls, Assets* assets, Sound* sound, bool autoPick,
@@ -1506,8 +1531,8 @@ void Client::drawMinimap(Renderer& r, int x0, int y0, int w, int h, int scale, b
 }
 
 void Client::drawInventory(Renderer& r) {
-    int w = 420, h = 300;
-    int x = (r.W - w) / 2, y = (r.H - 44 - h) / 2;
+    int w = INV_W, h = std::min(INV_H, r.H - 8);
+    int x = (r.W - w) / 2, y = std::max(0, (r.H - 44 - h) / 2);
     invX_ = x; invY_ = y; invW_ = w;
     // The pack may have changed under us (item used up, picked up...): keep the replace mode valid.
     if (invPick_ >= 0 && (invSel_ < EQ_COUNT || !invFits(invSel_ - EQ_COUNT, invPick_))) {
@@ -1535,21 +1560,21 @@ void Client::drawInventory(Renderer& r) {
         if (fits) r.fill(x + 6, ry - 1, 2, 10, FIT);
         r.text(x + 10, ry, label, UI_DIM);
         uint32_t c = s.empty() || dim ? 0xFF605850 : s.d().artifact ? 0xFFFFC040 : sel ? 0xFFFFFFFF : fits ? FIT : UI_TEXT;
-        r.text(x + 34, ry, itemName(s).substr(0, 63), c);
+        r.text(x + 34, ry, itemName(s).substr(0, (w - 44) / 6), c);
         ry += 10;
     };
     // Equipment in two columns (weapon, armor, light, helm, ring | ring, amulet, quiver,
     // gloves, cloak), then the pack.
     for (int i = 0; i < EQ_COUNT; i++) {
         int col = i / EQ_ROWS, rowi = i % EQ_ROWS;
-        int ex = x + 10 + col * 205, ey = y + 20 + rowi * 10;
+        int ex = x + 10 + col * INV_EQ_COL, ey = y + 20 + rowi * 10;
         bool sel = i == invSel_ || i == invPick_;
-        if (sel) r.fill(ex - 4, ey - 1, 202, 10, HILITE);
-        else if (i == focusEq) r.fill(ex - 4, ey - 1, 202, 10, TARGET);   // where the selected item would go
+        if (sel) r.fill(ex - 4, ey - 1, INV_EQ_COL - 3, 10, HILITE);
+        else if (i == focusEq) r.fill(ex - 4, ey - 1, INV_EQ_COL - 3, 10, TARGET);   // where the selected item would go
         r.text(ex, ey, kEquipNames[i], UI_DIM);
         const ItemStack& es = me_.equip[i];
         uint32_t c = es.empty() ? 0xFF605850 : es.d().artifact ? 0xFFFFC040 : (sel ? 0xFFFFFFFF : UI_TEXT);
-        r.text(ex + 42, ey, itemName(es).substr(0, 25), c);
+        r.text(ex + 42, ey, itemName(es).substr(0, (INV_EQ_COL - 46) / 6), c);
     }
     ry = y + 20 + EQ_ROWS * 10 + 4;
     for (int i = 0; i < INV_SIZE; i++) {
@@ -1558,7 +1583,10 @@ void Client::drawInventory(Renderer& r) {
     }
     // Description of the selected item
     const ItemStack& s = selStack;
-    int dy = y + h - 28;
+    int descY = y + 20 + EQ_ROWS * 10 + 4 + INV_SIZE * 10;
+    int hintY = y + h - 12;
+    int cols = (w - 20) / 6;
+    int lines = std::max(1, (hintY - descY - 2) / 9);
     if (!s.empty() && invDelete_ < 0) {
         const ItemDef& d = s.d();
         std::string info = d.desc;
@@ -1578,14 +1606,25 @@ void Client::drawInventory(Renderer& r) {
         if (d.kind == ItemKind::Wand || d.kind == ItemKind::Rod)
             info = gData.spells[d.spell].name + (d.kind == ItemKind::Rod ? " (recharges in " + std::to_string(d.recharge) + "s)" : "") +
                    ". Fail " + std::to_string(me_.deviceFail(d)) + "%. " + gData.spells[d.spell].desc;
-        r.text(x + 10, dy, info.substr(0, 66), 0xFFC0B8A0);
+        // The rows can only show a short name; the full name carries all the bonuses and
+        // resistances, so print it here too instead of cutting it off at the row edge.
+        info = itemName(s) + ". " + info;
+        int ly = descY;
+        for (const std::string& line : wrapText(info, cols, lines)) {
+            r.text(x + 10, ly, line, 0xFFC0B8A0);
+            ly += 9;
+        }
     }
     // The key hint says exactly what Enter will do with the selected row.
     std::string hint;
     if (invDelete_ >= 0) {
         std::string n = itemName(me_.inv[invDelete_]);
-        r.text(x + 10, dy, ("Press Del again to destroy " + n + " - this cannot be undone.").substr(0, 66), 0xFFE07060);
-        r.text(x + 10, dy + 12, "Any other key cancels.", UI_DIM);
+        int ly = descY;
+        for (const std::string& line : wrapText("Press Del again to destroy " + n + " - this cannot be undone.", cols, std::max(1, lines - 1))) {
+            r.text(x + 10, ly, line, 0xFFE07060);
+            ly += 9;
+        }
+        r.text(x + 10, hintY, "Any other key cancels.", UI_DIM);
         return;
     }
     if (invPick_ >= 0) {
@@ -1605,7 +1644,7 @@ void Client::drawInventory(Renderer& r) {
     } else {
         hint = "W/S: select   Enter: use/wear/eat   Esc: close";
     }
-    r.text(x + 10, dy + 12, hint.substr(0, 68), UI_DIM);
+    r.text(x + 10, hintY, hint.substr(0, cols), UI_DIM);
 }
 
 void Client::drawCharacter(Renderer& r) {
@@ -1756,8 +1795,8 @@ void Client::drawMenu(Renderer& r) {
 int Client::invRowAt(int mx, int my) const {
     if (mx < invX_ + 6 || mx > invX_ + invW_ - 6) return -1;
     for (int i = 0; i < EQ_COUNT; i++) {
-        int ex = invX_ + 10 + (i / EQ_ROWS) * 205, ey = invY_ + 20 + (i % EQ_ROWS) * 10;
-        if (mx >= ex - 4 && mx < ex + 198 && my >= ey - 1 && my < ey + 9) return i;
+        int ex = invX_ + 10 + (i / EQ_ROWS) * INV_EQ_COL, ey = invY_ + 20 + (i % EQ_ROWS) * 10;
+        if (mx >= ex - 4 && mx < ex + INV_EQ_COL - 7 && my >= ey - 1 && my < ey + 9) return i;
     }
     int ry = invY_ + 20 + EQ_ROWS * 10 + 4;
     for (int i = 0; i < INV_SIZE; i++, ry += 10)
