@@ -56,6 +56,13 @@ void Client::stopAuto(const std::string& why) {
 bool Client::findPath(bool explore) {
     int sx = (int)pos_.x, sy = (int)pos_.y;
     if (!map_.inside(sx, sy)) return false;
+    // The search never treats the starting tile as a goal, so a travel order for the
+    // stairs we are already standing on would otherwise look like "no known way".
+    if (!explore && (travel_.kind == Dest::StairsDown || travel_.kind == Dest::StairsUp) &&
+        sx == travel_.x && sy == travel_.y) {
+        path_.clear();
+        return true;
+    }
     bool allowHazards = false;
     auto walkable = [&](int x, int y) {
         if (!map_.inside(x, y) || !(map_.flag(x, y) & F_SEEN)) return false;
